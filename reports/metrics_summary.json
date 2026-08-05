@@ -1,0 +1,104 @@
+{
+  "dataset": "NSL-KDD Subset",
+  "total_train_samples": 125973,
+  "total_test_samples": 22544,
+  "random_forest": {
+    "accuracy": 0.7489797728885734,
+    "precision": 0.8109958283901927,
+    "recall": 0.7489797728885734,
+    "f1_score": 0.7019061800307084,
+    "confusion_matrix": [
+      [
+        5768,
+        1650,
+        40,
+        0,
+        0
+      ],
+      [
+        72,
+        9451,
+        188,
+        0,
+        0
+      ],
+      [
+        163,
+        613,
+        1645,
+        0,
+        0
+      ],
+      [
+        0,
+        2731,
+        3,
+        18,
+        2
+      ],
+      [
+        0,
+        191,
+        5,
+        1,
+        3
+      ]
+    ],
+    "target_names": [
+      "dos",
+      "normal",
+      "probe",
+      "r2l",
+      "u2r"
+    ],
+    "top_features": [
+      {
+        "feature": "src_bytes",
+        "importance": 0.1604
+      },
+      {
+        "feature": "same_srv_rate",
+        "importance": 0.091
+      },
+      {
+        "feature": "flag",
+        "importance": 0.0698
+      },
+      {
+        "feature": "dst_host_serror_rate",
+        "importance": 0.0676
+      },
+      {
+        "feature": "dst_bytes",
+        "importance": 0.0581
+      },
+      {
+        "feature": "count",
+        "importance": 0.0498
+      },
+      {
+        "feature": "diff_srv_rate",
+        "importance": 0.0471
+      },
+      {
+        "feature": "srv_serror_rate",
+        "importance": 0.0466
+      },
+      {
+        "feature": "dst_host_same_srv_rate",
+        "importance": 0.0424
+      },
+      {
+        "feature": "dst_host_same_src_port_rate",
+        "importance": 0.0376
+      }
+    ]
+  },
+  "autoencoder": {
+    "threshold": 0.09058151621328063,
+    "mean_mse": 0.04661624566450517,
+    "max_mse": 900.6246832235979,
+    "min_mse": 0.0013432852463688234,
+    "use_tensorflow": true
+  }
+}

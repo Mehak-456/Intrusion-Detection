@@ -87,6 +87,17 @@ def root_status_check():
     }
 
 
+@app.get("/health")
+def render_health_check():
+    """Top-level production health check endpoint for Render monitoring."""
+    return {
+        "status": "ok",
+        "service": "RNIDS backend",
+        "version": settings.VERSION,
+        "ml_pipeline_ready": pipeline.is_ready
+    }
+
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run("app.main:app", host="127.0.0.1", port=8000, reload=True)

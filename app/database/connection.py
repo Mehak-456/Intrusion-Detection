@@ -1,6 +1,6 @@
 """
 Database Connection & Session Factory for RNIDS.
-Configures SQLite / PostgreSQL connection pools and seeds initial admin/analyst credentials.
+Configures SQLite / PostgreSQL connection pools and seeds accounts strictly from environment variables.
 """
 
 from typing import Generator
@@ -24,37 +24,42 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 
 def init_db() -> None:
-    """Create all database tables and seed default admin/analyst users."""
+    """Create all database tables and seed initial users strictly from env vars (no default passwords)."""
     Base.metadata.create_all(bind=engine)
     logger.info("[Database] Tables created successfully.")
-    
+
     db: Session = SessionLocal()
     try:
-        # Seed Admin User if not exists
+        # Seed Admin user only when ADMIN_PASSWORD is provided via environment
         admin_user = db.query(User).filter(User.username == "admin").first()
         if not admin_user:
-            admin_user = User(
-                username="admin",
-                hashed_password=get_password_hash("admin123"),
-                role="admin"
-            )
-            db.add(admin_user)
-            
-        # Seed Analyst User if not exists
+            if settings.ADMIN_PASSWORD:
+                db.add(User(
+                    username="admin",
+                    hashed_password=get_password_hash(settings.ADMIN_PASSWORD),
+                    role="admin"
+                ))
+                logger.info("[Database] Seeded 'admin' account from ADMIN_PASSWORD environment variable.")
+            else:
+                logger.warning(
+                    "[Database] No 'admin' account exists and ADMIN_PASSWORD is not set. "
+                    "Set ADMIN_PASSWORD in your environment to create the admin account."
+                )
+
+        # Seed Analyst user only when ANALYST_PASSWORD is provided via environment
         analyst_user = db.query(User).filter(User.username == "analyst").first()
-        if not analyst_user:
-            analyst_user = User(
+        if not analyst_user and settings.ANALYST_PASSWORD:
+            db.add(User(
                 username="analyst",
-                hashed_password=get_password_hash("analyst123"),
+                hashed_password=get_password_hash(settings.ANALYST_PASSWORD),
                 role="analyst"
-            )
-            db.add(analyst_user)
-            
+            ))
+            logger.info("[Database] Seeded 'analyst' account from ANALYST_PASSWORD environment variable.")
+
         db.commit()
-        logger.info("[Database] Default users seeded (admin/admin123, analyst/analyst123).")
     except Exception as e:
         db.rollback()
-        logger.error(f"[Database] Error seeding database: {e}")
+        logger.error(f"[Database] Error initializing database: {e}")
     finally:
         db.close()
 

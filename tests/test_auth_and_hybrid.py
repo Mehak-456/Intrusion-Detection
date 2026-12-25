@@ -3,11 +3,13 @@ Comprehensive Tests for Authentication, Authorization (RBAC), Hybrid Decision Lo
 and Bounded Flow Feature Extraction.
 """
 
+import os
 import pytest
 from fastapi.testclient import TestClient
 from app.main import app
 from app.database.connection import init_db
-from app.ml.pipeline import hybrid_decide
+from app.ml.pipeline import hybrid_decide, pipeline
+from app.packet_capture.simulator import simulator
 from app.packet_capture.feature_extractor import (
     extract_features_from_scapy_packet,
     reset_flow_state,
@@ -66,8 +68,8 @@ def test_invalid_login_rejected():
 
 def test_rbac_analyst_vs_admin_permissions():
     """Analysts can read alerts/packets/stats, but only admins can access logs, control capture, or delete alerts."""
-    analyst_token = _login("analyst", "analyst123")
-    admin_token = _login("admin", "admin123")
+    analyst_token = _login("analyst", os.environ["ANALYST_PASSWORD"])
+    admin_token = _login("admin", os.environ["ADMIN_PASSWORD"])
     analyst_headers = {"Authorization": f"Bearer {analyst_token}"}
     admin_headers = {"Authorization": f"Bearer {admin_token}"}
 
@@ -150,3 +152,36 @@ def test_feature_extractor_bidirectional_flow_and_bounded_window():
     assert f2["flag"] == "SF"
     assert f2["dst_host_count"] >= 1
     assert FLOW_WINDOW.maxlen == MAX_FLOW_WINDOW
+
+
+def test_cors_rejects_untrusted_vercel_origin():
+    """Verify arbitrary *.vercel.app origins are NOT trusted (no wildcard allow_origin_regex)."""
+    response = client.options(
+        "/api/v1/statistics",
+        headers={
+            "Origin": "https://untrusted-random-site.vercel.app",
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "Authorization,Content-Type",
+        },
+    )
+    assert response.headers.get("access-control-allow-origin") != "https://untrusted-random-site.vercel.app"
+    assert response.headers.get("access-control-allow-origin") is None
+
+
+def test_simulated_normal_traffic_stays_mostly_normal():
+    """At least 90% of simulated normal samples must classify as 'normal' through the real hybrid pipeline."""
+    if not pipeline.load_pipeline():
+        pytest.skip("Trained model artifacts not available.")
+
+    total = 40
+    normal_count = 0
+    for _ in range(total):
+        pkt = simulator.generate_single_packet("normal")
+        res = pipeline.predict_packet(pkt)
+        if res["final_classification"].lower() == "normal" and not res["is_threat"]:
+            normal_count += 1
+
+    assert normal_count / total >= 0.90, (
+        f"Too many false alarms on simulated normal traffic: {normal_count}/{total} stayed normal"
+    )
+

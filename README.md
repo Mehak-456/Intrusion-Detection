@@ -193,7 +193,7 @@ git clone https://github.com/Mehak-456/Intrusion-Detection.git
 cd Intrusion-Detection
 ```
 
-Copy `.env.example` to `.env` and set a strong `SECRET_KEY` (required):
+Copy `.env.example` to `.env` and set a strong `SECRET_KEY` and `ADMIN_PASSWORD` (no default passwords are hardcoded):
 
 ```bash
 cp .env.example .env
@@ -270,9 +270,10 @@ npm run dev
 
 Open your web browser at `http://localhost:5173`.
 
-- **Demo Credentials**:
-  - Username: `admin` | Password: `admin123`
-  - Username: `analyst` | Password: `analyst123`
+- **Credentials**:
+  - Set `ADMIN_PASSWORD` (and optionally `ANALYST_PASSWORD`) in your `.env` or hosting environment variables before starting on a fresh database.
+  - No default `admin/admin123` password is seeded or pre-filled on the login page.
+  - Self-registration via **Sign Up** always assigns the least-privilege `analyst` role.
 
 ---
 
@@ -302,17 +303,24 @@ Screenshots of the live dashboard can be saved under `docs/screenshots/` and emb
 
 ---
 
-## 🎓 Technical Defense & Architecture Notes
+## 🎓 Known Limitations & Interview Talking Points
 
 1. **Why Hybrid ML?**
-   - The supervised classifier (weighted XGBoost, selected over Random Forest variants via validation Macro-F1) achieves `79.14%` multi-class accuracy on the challenging `KDDTest+` split while identifying known attack signatures (`DoS`, `Probe`, `R2L`, `U2R`).
+   - The supervised classifier (`xgboost_weighted`, selected over Random Forest variants via validation Macro-F1; stored under the `classifier` key in `reports/metrics_summary.json`) achieves `79.14%` multi-class accuracy on the challenging `KDDTest+` split while identifying known attack signatures (`DoS`, `Probe`, `R2L`, `U2R`).
    - The Deep Autoencoder learns normal traffic reconstruction and flags novel anomalies (`ROC-AUC 0.9619`, catching `70.1%` of held-out `probe` and `89.5%` of held-out `u2r` attacks). Combined, the hybrid pipeline achieves `88.84%` binary threat accuracy (`0.8986` F1).
-2. **How does the Risk Engine prevent false alarms?**
+2. **Rare Attack Recall Limitation (Be Honest About This!)**
+   - The supervised classifier alone detects only **`11.15%` of `R2L`** and **`9.50%` of `U2R`** on `KDDTest+`. This is a well-known NSL-KDD limitation caused by extreme class imbalance (only dozens of `U2R` rows in `KDDTrain+`) and unseen attack subtypes that appear only in `KDDTest+`.
+   - Mitigation: The Autoencoder offsets part of this gap by catching `89.5%` of held-out `u2r` anomalies in leave-one-family-out testing. Future work includes migrating to flow-native datasets (CICIDS2017 via CICFlowMeter or UNSW-NB15) and targeted feature engineering.
+3. **Authentication, RBAC & CORS Hardening**
+   - `SECRET_KEY`, `ADMIN_PASSWORD`, and `ANALYST_PASSWORD` are loaded strictly from environment variables (no hardcoded secrets or pre-filled login forms).
+   - CORS allows only explicit trusted origins from `CORS_ORIGINS` (no wildcard `*.vercel.app` regex).
+4. **Risk Engine & False Alarm Reduction**
    - Model confidence weight is applied **only to attack/anomaly classes**. Normal traffic (even on SSH port 22 or DNS port 53) stays `Low` risk (`≤ 30`) and does not generate alerts.
-3. **How is packet capture handled safely?**
-   - Live Scapy capture uses bounded `OrderedDict` flow tables and `collections.deque` rolling windows to avoid unbounded memory growth. In cloud/no-admin environments, the simulator provides clearly labeled synthetic NSL-KDD traffic.
-4. **CI & Reproducibility**
-   - Exact library versions are pinned in `requirements.txt`. GitHub Actions (`.github/workflows/ci.yml`) runs `pytest` (including auth, RBAC, hybrid decision, risk, flow extraction, and isolated `tmp_path` ML tests) and `npm run build` on every push and pull request.
+   - Simulator normal traffic values match real `KDDTrain+` normal distributions so synthetic normal traffic stays `normal`.
+5. **Memory-Safe Live Packet Capture**
+   - Live Scapy capture uses bounded `OrderedDict` flow tables and `collections.deque` rolling windows to avoid unbounded memory growth. In cloud/no-admin environments, the simulator provides clearly labeled synthetic traffic.
+6. **CI & Reproducibility**
+   - Exact library versions are pinned in `requirements.txt`. GitHub Actions (`.github/workflows/ci.yml`) runs `pytest -v` (including auth, RBAC, CORS origin rejection, hybrid decision, risk, flow extraction, normal traffic false-alarm checks, and isolated `tmp_path` ML tests) and `npm run build` on every push and pull request.
 
 ---
 

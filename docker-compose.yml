@@ -27,6 +27,8 @@ services:
         condition: service_healthy
     environment:
       - SECRET_KEY=${SECRET_KEY:?Set SECRET_KEY in .env or environment}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
+      - ANALYST_PASSWORD=${ANALYST_PASSWORD:-}
       - DATABASE_URL=postgresql://rnids_user:${POSTGRES_PASSWORD}@postgres:5432/rnids
       - SIMULATION_MODE=true
       - SIMULATION_INTERVAL_SEC=1.5

@@ -6,7 +6,7 @@
   "total_test_samples": 22544,
   "num_encoded_features": 122,
   "selected_classifier": "xgboost_weighted",
-  "random_forest": {
+  "classifier": {
     "model_name": "xgboost_weighted",
     "accuracy": 0.7914300922640171,
     "precision": 0.8357305383861426,

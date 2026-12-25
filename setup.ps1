@@ -1,4 +1,4 @@
-# RNIDS First-Time Setup Script (Windows PowerShell)
+﻿# RNIDS First-Time Setup Script (Windows PowerShell)
 # Creates virtual environment, installs dependencies, and trains ML models if needed.
 
 $ErrorActionPreference = "Stop"
@@ -50,4 +50,4 @@ Write-Host "Setup complete! Run the project with:" -ForegroundColor Green
 Write-Host "  .\run.ps1" -ForegroundColor White
 Write-Host "  or double-click run.bat" -ForegroundColor White
 Write-Host ""
-Write-Host "Demo login: admin / admin123" -ForegroundColor Gray
+Write-Host "Set SECRET_KEY and ADMIN_PASSWORD in .env before starting." -ForegroundColor Gray

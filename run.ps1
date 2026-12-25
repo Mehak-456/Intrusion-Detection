@@ -1,4 +1,4 @@
-# RNIDS Run Script — starts backend API and React dashboard (Windows PowerShell)
+﻿# RNIDS Run Script — starts backend API and React dashboard (Windows PowerShell)
 
 $ErrorActionPreference = "Stop"
 $ProjectRoot = $PSScriptRoot
@@ -41,7 +41,7 @@ Write-Host "========================================" -ForegroundColor Cyan
 Write-Host " Backend API:  http://127.0.0.1:8000" -ForegroundColor White
 Write-Host " Swagger Docs: http://127.0.0.1:8000/docs" -ForegroundColor White
 Write-Host " Dashboard:    http://localhost:5173" -ForegroundColor White
-Write-Host " Login:        admin / admin123" -ForegroundColor Gray
+Write-Host " Auth:         Set ADMIN_PASSWORD in .env" -ForegroundColor Gray
 Write-Host "========================================" -ForegroundColor Cyan
 Write-Host " Press Ctrl+C to stop both servers." -ForegroundColor Yellow
 Write-Host ""

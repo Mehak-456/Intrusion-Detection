@@ -471,7 +471,7 @@ def run_training_pipeline():
         "total_test_samples": int(len(X_test)),
         "num_encoded_features": int(X_train.shape[1]),
         "selected_classifier": best_name,
-        "random_forest": {
+        "classifier": {
             "model_name": best_name,
             "accuracy": best_test_metrics["accuracy"],
             "precision": best_test_metrics["precision"],

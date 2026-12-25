@@ -25,7 +25,7 @@ export default function ModelPerformance() {
     fetchMetrics();
   }, []);
 
-  const rf = metrics?.random_forest;
+  const clf = metrics?.classifier;
   const ae = metrics?.autoencoder;
   const hybrid = metrics?.hybrid_test_metrics;
   const comparison = metrics?.model_comparison_test;
@@ -61,7 +61,7 @@ export default function ModelPerformance() {
         </div>
         <div className="flex items-center space-x-2 text-xs font-mono bg-emerald-500/10 text-emerald-400 px-3 py-1.5 rounded-xl border border-emerald-500/20">
           <ShieldCheck className="w-4 h-4" />
-          <span>{loading ? 'Loading...' : rf ? `Selected: ${rf.model_name || metrics?.selected_classifier || 'Classifier'}` : 'Not Trained'}</span>
+          <span>{loading ? 'Loading...' : clf ? `Selected: ${clf.model_name || metrics?.selected_classifier || 'Classifier'}` : 'Not Trained'}</span>
         </div>
       </div>
 
@@ -70,20 +70,20 @@ export default function ModelPerformance() {
         <div className="glass-panel p-5 rounded-2xl border border-dark-border">
           <p className="text-xs text-gray-400 uppercase tracking-wider font-medium">Classifier Accuracy (Test)</p>
           <h3 className="text-3xl font-extrabold text-white mt-1">
-            {rf?.accuracy !== undefined ? `${(rf.accuracy * 100).toFixed(2)}%` : loading ? '—' : 'N/A'}
+            {clf?.accuracy !== undefined ? `${(clf.accuracy * 100).toFixed(2)}%` : loading ? '—' : 'N/A'}
           </h3>
           <p className="text-xs text-emerald-400 mt-1">
-            Macro F1: {rf?.macro_f1 !== undefined ? rf.macro_f1.toFixed(4) : '—'}
+            Macro F1: {clf?.macro_f1 !== undefined ? clf.macro_f1.toFixed(4) : '—'}
           </p>
         </div>
 
         <div className="glass-panel p-5 rounded-2xl border border-dark-border">
           <p className="text-xs text-gray-400 uppercase tracking-wider font-medium">Weighted F1-Score</p>
           <h3 className="text-3xl font-extrabold text-blue-400 mt-1">
-            {rf?.f1_score !== undefined ? rf.f1_score.toFixed(4) : loading ? '—' : 'N/A'}
+            {clf?.f1_score !== undefined ? clf.f1_score.toFixed(4) : loading ? '—' : 'N/A'}
           </h3>
           <p className="text-xs text-gray-400 mt-1">
-            Precision: {rf?.precision !== undefined ? `${(rf.precision * 100).toFixed(1)}%` : '—'} | Recall: {rf?.recall !== undefined ? `${(rf.recall * 100).toFixed(1)}%` : '—'}
+            Precision: {clf?.precision !== undefined ? `${(clf.precision * 100).toFixed(1)}%` : '—'} | Recall: {clf?.recall !== undefined ? `${(clf.recall * 100).toFixed(1)}%` : '—'}
           </p>
         </div>
 
@@ -106,6 +106,14 @@ export default function ModelPerformance() {
             {hybrid ? `Recall: ${(hybrid.binary_recall * 100).toFixed(1)}% | FPR: ${(hybrid.false_positive_rate * 100).toFixed(1)}%` : 'Classifier + Autoencoder'}
           </p>
         </div>
+      </div>
+
+      {/* Rare Attack Limitation Notice */}
+      <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-200/90 text-xs flex items-start gap-2.5">
+        <AlertCircle className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" />
+        <span>
+          <strong>Known limitation:</strong> The supervised classifier alone detects only ~11% of <strong>R2L</strong> and ~9.5% of <strong>U2R</strong> attacks on <code>KDDTest+</code> due to severe class imbalance and unseen test attack subtypes. The Autoencoder partially offsets this on novel anomalies (see Leave-One-Attack-Family-Out table below).
+        </span>
       </div>
 
       {/* Classifier Comparison Table */}
@@ -190,7 +198,7 @@ export default function ModelPerformance() {
       <div className="glass-panel p-6 rounded-2xl border border-dark-border space-y-4">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-            <BarChart2 className="w-4 h-4 text-blue-400" /> Top Feature Importances ({rf?.model_name || 'Classifier'})
+            <BarChart2 className="w-4 h-4 text-blue-400" /> Top Feature Importances ({clf?.model_name || 'Classifier'})
           </h3>
           <span className="text-xs font-mono text-gray-400">
             {metrics?.total_train_samples ? `Train: ${metrics.total_train_samples.toLocaleString()} | Val: ${(metrics.total_val_samples || 0).toLocaleString()} | Test: ${(metrics.total_test_samples || 0).toLocaleString()}` : 'NSL-KDD'}
@@ -198,13 +206,13 @@ export default function ModelPerformance() {
         </div>
 
         <div className="h-64 w-full">
-          {(!rf?.top_features || rf.top_features.length === 0) ? (
+          {(!clf?.top_features || clf.top_features.length === 0) ? (
             <div className="h-full flex items-center justify-center text-gray-500 text-xs">
               {loading ? 'Loading feature importance telemetry...' : 'No feature importances returned by backend.'}
             </div>
           ) : (
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={rf.top_features} layout="vertical" margin={{ left: 60, right: 20 }}>
+              <BarChart data={clf.top_features} layout="vertical" margin={{ left: 60, right: 20 }}>
                 <XAxis type="number" stroke="#4B5563" fontSize={10} />
                 <YAxis dataKey="feature" type="category" stroke="#9CA3AF" fontSize={11} width={170} />
                 <Tooltip
@@ -212,7 +220,7 @@ export default function ModelPerformance() {
                   formatter={(val) => [val, 'Feature Weight']}
                 />
                 <Bar dataKey="importance" fill="#3B82F6" radius={[0, 4, 4, 0]}>
-                  {rf.top_features.map((entry, index) => (
+                  {clf.top_features.map((entry, index) => (
                     <Cell key={`cell-${index}`} fill={index < 3 ? '#3B82F6' : '#60A5FA'} />
                   ))}
                 </Bar>

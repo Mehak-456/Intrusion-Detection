@@ -56,11 +56,10 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# CORS Middleware (explicit trusted origins for production Vercel frontend and local development)
+# CORS Middleware (explicit trusted origins only — no wildcard Vercel regex)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
-    allow_origin_regex=r"https://.*\.vercel\.app",
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
     allow_headers=["*"],

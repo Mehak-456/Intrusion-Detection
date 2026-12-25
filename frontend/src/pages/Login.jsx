@@ -6,8 +6,8 @@ import { getApiErrorMessage } from '../services/api';
 export default function Login() {
   const { login, register } = useAuth();
   const [isRegistering, setIsRegistering] = useState(false);
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('admin123');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [loading, setLoading] = useState(false);
@@ -35,13 +35,8 @@ export default function Login() {
     setIsRegistering(registering);
     setError('');
     setSuccess('');
-    if (registering) {
-      setUsername('');
-      setPassword('');
-    } else {
-      setUsername('admin');
-      setPassword('admin123');
-    }
+    setUsername('');
+    setPassword('');
   };
 
   return (
@@ -112,7 +107,7 @@ export default function Login() {
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 className="w-full bg-dark-bg border border-dark-border rounded-xl pl-10 pr-4 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500 transition-colors"
-                placeholder={isRegistering ? "Enter new username" : "admin or analyst"}
+                placeholder={isRegistering ? "Choose a username" : "Enter username"}
               />
             </div>
           </div>
@@ -150,7 +145,7 @@ export default function Login() {
 
         <div className="mt-8 pt-6 border-t border-dark-border/60 text-center">
           <p className="text-[11px] text-gray-500">
-            Demo Credentials: <span className="font-mono text-gray-300">admin / admin123</span> or <span className="font-mono text-gray-300">analyst / analyst123</span>
+            Authorized personnel only. Self-registration grants <span className="text-gray-300">Analyst</span> access.
           </p>
         </div>
       </div>

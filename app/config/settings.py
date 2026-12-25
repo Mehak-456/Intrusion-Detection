@@ -41,6 +41,8 @@ class Settings(BaseModel):
     SECRET_KEY: str = _require_secret_key()
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440  # 24 hours
+    ADMIN_PASSWORD: str = os.getenv("ADMIN_PASSWORD", "").strip()
+    ANALYST_PASSWORD: str = os.getenv("ANALYST_PASSWORD", "").strip()
 
     # CORS Trusted Origins
     CORS_ORIGINS: str = os.getenv(

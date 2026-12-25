@@ -2,6 +2,7 @@
 API Endpoint Integration Tests using FastAPI TestClient.
 """
 
+import os
 from fastapi.testclient import TestClient
 from app.main import app
 from app.database.connection import init_db
@@ -13,7 +14,10 @@ client = TestClient(app)
 
 
 def _get_auth_headers():
-    res = client.post("/api/v1/auth/login", data={"username": "admin", "password": "admin123"})
+    res = client.post(
+        "/api/v1/auth/login",
+        data={"username": "admin", "password": os.environ["ADMIN_PASSWORD"]},
+    )
     assert res.status_code == 200
     return {"Authorization": f"Bearer {res.json()['access_token']}"}
 

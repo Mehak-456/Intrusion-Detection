@@ -94,12 +94,12 @@ export default function SystemHealth() {
             <Cpu className="w-5 h-5 text-blue-400" />
           </div>
           <h3 className="text-3xl font-extrabold text-white">
-            {health?.cpu_percent !== undefined ? `${health.cpu_percent}%` : '—'}
+            {health?.cpu_percent != null ? `${health.cpu_percent}%` : 'No data'}
           </h3>
           <div className="w-full h-2 bg-dark-bg rounded-full overflow-hidden">
             <div
               className="h-full bg-blue-500 rounded-full transition-all duration-500"
-              style={{ width: `${Math.min(100, health?.cpu_percent || 0)}%` }}
+              style={{ width: `${health?.cpu_percent != null ? Math.min(100, health.cpu_percent) : 0}%` }}
             ></div>
           </div>
           <p className="text-[11px] text-gray-400">Host server processing load</p>
@@ -111,16 +111,16 @@ export default function SystemHealth() {
             <HardDrive className="w-5 h-5 text-purple-400" />
           </div>
           <h3 className="text-3xl font-extrabold text-white">
-            {health?.memory_percent !== undefined ? `${health.memory_percent}%` : '—'}
+            {health?.memory_percent != null ? `${health.memory_percent}%` : 'No data'}
           </h3>
           <div className="w-full h-2 bg-dark-bg rounded-full overflow-hidden">
             <div
               className="h-full bg-purple-500 rounded-full transition-all duration-500"
-              style={{ width: `${Math.min(100, health?.memory_percent || 0)}%` }}
+              style={{ width: `${health?.memory_percent != null ? Math.min(100, health.memory_percent) : 0}%` }}
             ></div>
           </div>
           <p className="text-[11px] text-gray-400">
-            Available: {health?.memory_available_mb ? `${health.memory_available_mb} MB` : '—'}
+            Available: {health?.memory_available_mb != null ? `${health.memory_available_mb} MB` : 'No data'}
           </p>
         </div>
 

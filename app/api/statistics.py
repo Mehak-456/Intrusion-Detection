@@ -37,9 +37,14 @@ def get_dashboard_statistics(
     medium_alerts = db.query(Alert).filter(Alert.severity == "Medium").count()
     low_alerts = db.query(Alert).filter(Alert.severity == "Low").count()
     
-    # Recent Risk Trend
+    # Recent Risk Trend (None when no packets/alerts recorded yet — never a placeholder number)
     recent_alerts = db.query(Alert).order_by(Alert.timestamp.desc()).limit(10).all()
-    avg_risk = sum([a.risk_score for a in recent_alerts]) / len(recent_alerts) if recent_alerts else 0.0
+    if recent_alerts:
+        avg_risk = round(sum([a.risk_score for a in recent_alerts]) / len(recent_alerts), 1)
+    elif total_packets > 0:
+        avg_risk = 0.0
+    else:
+        avg_risk = None
 
     # Attack Distribution Breakdown
     attack_counts = (
@@ -63,7 +68,7 @@ def get_dashboard_statistics(
         "high_alerts": high_alerts,
         "medium_alerts": medium_alerts,
         "low_alerts": low_alerts,
-        "current_risk_score": round(avg_risk, 1),
+        "current_risk_score": avg_risk,
         "attack_distribution": attack_distribution,
         "protocol_distribution": protocol_distribution
     }

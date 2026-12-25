@@ -15,6 +15,7 @@ export default function Dashboard({ onNavigate }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const prevPacketsRef = useRef(null);
+  const prevPollTimeRef = useRef(null);
 
   const fetchData = async () => {
     try {
@@ -29,30 +30,31 @@ export default function Dashboard({ onNavigate }) {
       if (statusData) setCaptureStatus(statusData);
       setError(null);
 
-      // Track real packet flow delta across polling cycles
-      const currentTotal = statsData.total_packets || 0;
-      const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      
-      setTrafficHistory((prev) => {
-        let delta = 0;
-        if (prevPacketsRef.current !== null) {
-          delta = Math.max(0, currentTotal - prevPacketsRef.current);
-        } else {
-          delta = currentTotal > 0 ? 1 : 0;
-        }
-        prevPacketsRef.current = currentTotal;
+      // Compute real packets/sec from consecutive backend packet counts and elapsed time
+      const currentTotal = statsData.total_packets ?? 0;
+      const nowMs = Date.now();
+      const nowStr = new Date(nowMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
-        const updated = [
-          ...prev,
-          {
-            time: nowStr,
-            packets: delta,
-            totalPackets: currentTotal,
-            threats: statsData.high_alerts || 0,
-          },
-        ];
-        return updated.slice(-12);
-      });
+      if (prevPacketsRef.current !== null && prevPollTimeRef.current !== null) {
+        const elapsedSec = Math.max(0.5, (nowMs - prevPollTimeRef.current) / 1000);
+        const delta = Math.max(0, currentTotal - prevPacketsRef.current);
+        const pps = Number((delta / elapsedSec).toFixed(2));
+        setTrafficHistory((prev) => {
+          const updated = [
+            ...prev,
+            {
+              time: nowStr,
+              packetsPerSec: pps,
+              packetsDelta: delta,
+              totalPackets: currentTotal,
+              highAlerts: statsData.high_alerts ?? 0,
+            },
+          ];
+          return updated.slice(-12);
+        });
+      }
+      prevPacketsRef.current = currentTotal;
+      prevPollTimeRef.current = nowMs;
     } catch (err) {
       console.error("Error fetching dashboard telemetry:", err);
       setError(getApiErrorMessage(err, "Failed to load backend telemetry. Render server may be waking up."));
@@ -151,14 +153,14 @@ export default function Dashboard({ onNavigate }) {
         />
         <MetricCard
           title="Security Alerts"
-          value={stats?.total_alerts ?? 0}
-          subtext={`${stats?.high_alerts ?? 0} Critical Threats`}
+          value={stats?.total_alerts ?? 'No data'}
+          subtext={`${stats?.high_alerts ?? 0} High Risk`}
           icon={ShieldAlert}
           color="red"
         />
         <MetricCard
           title="Medium Risk Incidents"
-          value={stats?.medium_alerts ?? 0}
+          value={stats?.medium_alerts ?? 'No data'}
           subtext="Requires Analyst Review"
           icon={AlertTriangle}
           color="yellow"
@@ -175,37 +177,41 @@ export default function Dashboard({ onNavigate }) {
       {/* Risk Gauge & Real-Time Traffic Flow */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-1 flex flex-col">
-          <RiskGauge score={stats?.current_risk_score ?? 0} />
+          <RiskGauge score={stats?.current_risk_score ?? null} />
         </div>
 
         <div className="lg:col-span-2 glass-panel p-5 rounded-2xl flex flex-col justify-between border border-dark-border">
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h3 className="text-sm font-semibold text-white">Network Traffic Flow (Analyzed Packets)</h3>
-              <p className="text-[11px] text-gray-400 mt-0.5">Real-time packet throughput delta per 3s polling cycle</p>
+              <h3 className="text-sm font-semibold text-white">Network Traffic Flow (Packets/Sec)</h3>
+              <p className="text-[11px] text-gray-400 mt-0.5">Calculated from real backend packet count delta &divide; elapsed seconds</p>
             </div>
             <span className="text-[10px] text-blue-400 font-mono bg-blue-500/10 px-2 py-0.5 rounded border border-blue-500/20">
-              Live Backend Delta
+              Live Backend Rate
             </span>
           </div>
-          <div className="h-48 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={trafficHistory}>
-                <defs>
-                  <linearGradient id="colorPackets" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#3B82F6" stopOpacity={0.4} />
-                    <stop offset="95%" stopColor="#3B82F6" stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <XAxis dataKey="time" stroke="#4B5563" fontSize={10} />
-                <YAxis stroke="#4B5563" fontSize={10} allowDecimals={false} />
-                <Tooltip
-                  contentStyle={{ backgroundColor: '#151C2C', borderColor: '#2A354D', borderRadius: '8px', fontSize: '12px' }}
-                  formatter={(value, name) => [value, name === 'packets' ? 'Packets / Cycle' : name]}
-                />
-                <Area type="monotone" dataKey="packets" stroke="#3B82F6" fillOpacity={1} fill="url(#colorPackets)" name="Packets / Cycle" />
-              </AreaChart>
-            </ResponsiveContainer>
+          <div className="h-48 w-full flex items-center justify-center">
+            {trafficHistory.length === 0 ? (
+              <p className="text-xs text-gray-500">Collecting real packet count samples...</p>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={trafficHistory}>
+                  <defs>
+                    <linearGradient id="colorPackets" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#3B82F6" stopOpacity={0.4} />
+                      <stop offset="95%" stopColor="#3B82F6" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <XAxis dataKey="time" stroke="#4B5563" fontSize={10} />
+                  <YAxis stroke="#4B5563" fontSize={10} />
+                  <Tooltip
+                    contentStyle={{ backgroundColor: '#151C2C', borderColor: '#2A354D', borderRadius: '8px', fontSize: '12px' }}
+                    formatter={(value) => [`${value} pkt/s`, 'Packets/Sec']}
+                  />
+                  <Area type="monotone" dataKey="packetsPerSec" stroke="#3B82F6" fillOpacity={1} fill="url(#colorPackets)" name="Packets/Sec" />
+                </AreaChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
       </div>

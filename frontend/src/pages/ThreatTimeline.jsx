@@ -55,7 +55,7 @@ export default function ThreatTimeline() {
     }
     if (item.severity === 'High') {
       return {
-        label: 'Critical Threat / Mitigation Required',
+        label: 'High Risk / Mitigation Required',
         icon: ShieldX,
         style: 'bg-rose-500/10 text-rose-400 border-rose-500/20',
       };

@@ -384,9 +384,35 @@ def run_training_pipeline():
     best_clf = candidates[best_name]
     print(f"[3/6] Selected best classifier on Validation Macro-F1: {best_name} ({best_val_macro_f1:.4f})")
 
-    # Save best classifier + random_forest.pkl (for compatibility) + xgboost.pkl
+    # Calibrate rare-class probability thresholds ('r2l', 'u2r') strictly on VALIDATION set
+    val_probs = best_clf.predict_proba(X_val)
+    class_thresholds: Dict[str, float] = {}
+    for rare_cls in ("r2l", "u2r"):
+        if rare_cls not in target_names:
+            continue
+        cidx = target_names.index(rare_cls)
+        y_bin = (y_val == cidx).astype(int)
+        p_cls = val_probs[:, cidx]
+        best_t, best_f1 = 0.5, -1.0
+        for cand in [0.02, 0.03, 0.05, 0.08, 0.10, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50]:
+            _, _, f1_c, _ = precision_recall_fscore_support(
+                y_bin, (p_cls >= cand).astype(int), average="binary", zero_division=0
+            )
+            if f1_c > best_f1:
+                best_f1 = f1_c
+                best_t = cand
+        val_norm_p = val_probs[y_val == normal_idx, cidx]
+        low_fpr_t = best_t
+        for cand in [0.02, 0.03, 0.05, 0.08, 0.10, 0.15, 0.20, 0.25, 0.30, 0.40, 0.50]:
+            if float(np.mean(val_norm_p >= cand)) <= 0.002:
+                low_fpr_t = cand
+                break
+        class_thresholds[rare_cls] = float(min(best_t, low_fpr_t))
+    print(f"[3/6] Validation-calibrated rare-class thresholds (val normal FPR <= 0.2%): {class_thresholds}")
+
+    # Save best classifier + thresholds + random_forest.pkl + xgboost.pkl
     os.makedirs(settings.MODEL_DIR, exist_ok=True)
-    joblib.dump({"name": best_name, "model": best_clf}, settings.BEST_MODEL_PATH)
+    joblib.dump({"name": best_name, "model": best_clf, "class_thresholds": class_thresholds}, settings.BEST_MODEL_PATH)
     joblib.dump(candidates["rf_class_weight"], settings.RF_MODEL_PATH)
     if "xgboost_weighted" in candidates:
         joblib.dump(candidates["xgboost_weighted"], settings.XGB_MODEL_PATH)

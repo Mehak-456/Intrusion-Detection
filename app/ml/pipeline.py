@@ -1,10 +1,10 @@
 """
 Hybrid Machine Learning Prediction Pipeline for RNIDS.
-Integrates supervised signature detection (best of Random Forest / XGBoost) and
-Deep Autoencoder zero-day anomaly detection.
+Integrates supervised signature detection (best of Random Forest / XGBoost with
+validation-calibrated rare-class thresholds) and Deep Autoencoder zero-day anomaly detection.
 """
 
-from typing import Dict, Any, Tuple
+from typing import Dict, Any, Tuple, Optional
 from app.preprocessing.preprocessor import preprocessor
 from app.ml.random_forest import RandomForestModel
 from app.ml.autoencoder import AutoencoderModel
@@ -17,12 +17,25 @@ def hybrid_decide(
     rf_confidence: float,
     ae_is_anomaly: bool,
     confidence_threshold: float = 0.65,
+    class_probabilities: Optional[Dict[str, float]] = None,
+    class_thresholds: Optional[Dict[str, float]] = None,
 ) -> Tuple[str, bool, str]:
     """Combines supervised classifier prediction with Autoencoder anomaly verdict.
+
+    If validation-calibrated rare-class thresholds (e.g., for 'u2r' / 'r2l') are provided,
+    a rare attack class whose probability meets its calibrated threshold is surfaced
+    directly even when the majority 'normal' class has higher raw probability.
 
     Returns:
         (final_classification, is_threat, threat_category)
     """
+    # Check rare-class calibrated thresholds first (most severe first)
+    if class_probabilities and class_thresholds:
+        for rare_cls in ("u2r", "r2l"):
+            thresh = class_thresholds.get(rare_cls)
+            if thresh is not None and class_probabilities.get(rare_cls, 0.0) >= float(thresh):
+                return rare_cls.upper(), True, f"Signature Attack ({rare_cls.upper()})"
+
     label_lower = rf_label.lower()
 
     if label_lower == "normal":
@@ -54,7 +67,8 @@ class HybridInferencePipeline:
             logger.info(
                 f"[Hybrid Pipeline] Ready (Classifier: {self.rf_model.model_name}, "
                 f"Features: {len(preprocessor.feature_names)}, "
-                f"AE Threshold: {self.autoencoder_model.threshold:.6f})."
+                f"AE Threshold: {self.autoencoder_model.threshold:.6f}, "
+                f"Rare thresholds: {self.rf_model.class_thresholds})."
             )
         else:
             logger.warning("[Hybrid Pipeline] ML artifacts missing or incomplete. Training required.")
@@ -77,21 +91,24 @@ class HybridInferencePipeline:
         # 3. Autoencoder Inference (Zero-Day Anomaly Detection)
         ae_mse, ae_is_anomaly = self.autoencoder_model.predict_reconstruction_error(scaled_vector)
 
-        # 4. Hybrid Decision Logic
+        # 4. Hybrid Decision Logic (with validation-calibrated rare-class thresholds)
         final_classification, is_threat, threat_category = hybrid_decide(
             rf_label=rf_label,
             rf_confidence=rf_confidence,
             ae_is_anomaly=ae_is_anomaly,
             confidence_threshold=0.65,
+            class_probabilities=class_probs,
+            class_thresholds=self.rf_model.class_thresholds,
         )
 
-        # 5. Risk Assessment Calculation (0-100 Score)
+        # 5. Calibrated Risk Assessment Calculation (0-100 Score, non-saturating)
         dst_port = int(raw_features.get("dst_port", 0))
         src_bytes = int(raw_features.get("src_bytes", 0))
+        eff_conf = class_probs.get(final_classification.lower(), rf_confidence)
 
         risk_result = calculate_risk_score(
             classification=final_classification,
-            rf_confidence=rf_confidence,
+            rf_confidence=eff_conf,
             ae_mse=ae_mse,
             ae_threshold=self.autoencoder_model.threshold,
             dst_port=dst_port,

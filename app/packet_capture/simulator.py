@@ -28,8 +28,9 @@ ATTACK_SIMULATION_PROFILES = [
     # 10% Probe (Port Scan / Satan)
     {"type": "probe", "weight": 10, "src_ip": "45.33.32.", "dst_ip": "10.0.0.1", "port": 22, "proto": "tcp", "service": "private", "flag": "REJ"},
 
-    # 8% R2L (SSH/Telnet Brute Force / Password Guessing)
-    {"type": "r2l", "weight": 8, "src_ip": "198.51.100.", "dst_ip": "10.0.0.5", "port": 23, "proto": "tcp", "service": "telnet", "flag": "SF"},
+    # 8% R2L (Real KDDTrain+ warezclient & guess_passwd profiles)
+    {"type": "r2l", "weight": 5, "src_ip": "198.51.100.", "dst_ip": "10.0.0.5", "port": 20, "proto": "tcp", "service": "ftp_data", "flag": "SF"},
+    {"type": "r2l", "weight": 3, "src_ip": "198.51.100.", "dst_ip": "10.0.0.5", "port": 23, "proto": "tcp", "service": "telnet", "flag": "RSTO"},
 
     # 4% U2R (Buffer Overflow / Privilege Escalation)
     {"type": "u2r", "weight": 4, "src_ip": "10.0.0.100", "dst_ip": "10.0.0.1", "port": 21, "proto": "tcp", "service": "ftp", "flag": "SF"},
@@ -160,19 +161,44 @@ class PacketSimulator:
             num_compromised = 0
             root_shell = 0
         elif atype == "r2l":
-            duration = random.randint(2, 30)
-            src_bytes = random.randint(200, 1500)
-            dst_bytes = random.randint(100, 500)
-            count = random.randint(1, 5)
-            srv_count = random.randint(1, 5)
-            serror_rate = 0.0
-            same_srv_rate = 1.0
-            diff_srv_rate = 0.0
-            dst_host_count = random.randint(1, 30)
-            dst_host_srv_count = random.randint(1, 30)
-            logged_in = 0
-            num_failed_logins = random.randint(3, 10)
-            hot = random.randint(1, 3)
+            if service == "ftp_data":
+                # Real KDDTrain+ warezclient profile (tcp/ftp_data/SF)
+                duration = 0
+                src_bytes = random.randint(310, 360)
+                dst_bytes = 0
+                count = 1
+                srv_count = 1
+                serror_rate = 0.0
+                rerror_rate = 0.0
+                same_srv_rate = 1.0
+                diff_srv_rate = 0.0
+                dst_host_count = random.randint(5, 25)
+                dst_host_srv_count = random.randint(25, 55)
+                dst_host_same_srv_rate = 1.0
+                dst_host_diff_srv_rate = 0.0
+                dst_host_same_src_port_rate = 1.0
+                logged_in = 1
+                num_failed_logins = 0
+                hot = 0
+            else:
+                # Real KDDTrain+ guess_passwd profile (tcp/telnet/RSTO)
+                duration = 0
+                src_bytes = random.randint(115, 140)
+                dst_bytes = random.randint(165, 195)
+                count = random.randint(1, 3)
+                srv_count = count
+                serror_rate = 0.0
+                rerror_rate = 1.0
+                same_srv_rate = 1.0
+                diff_srv_rate = 0.0
+                dst_host_count = random.randint(15, 40)
+                dst_host_srv_count = dst_host_count
+                dst_host_same_srv_rate = 1.0
+                dst_host_diff_srv_rate = 0.0
+                dst_host_same_src_port_rate = 0.04
+                logged_in = 0
+                num_failed_logins = random.randint(1, 3)
+                hot = 1
             num_compromised = 0
             root_shell = 0
         elif atype == "u2r":

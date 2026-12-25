@@ -513,18 +513,32 @@
     }
   },
   "hybrid_test_metrics": {
-    "binary_accuracy": 0.8883516678495387,
-    "binary_precision": 0.9304072096128171,
-    "binary_recall": 0.8688537364606873,
-    "binary_f1_score": 0.8985775879437482,
-    "false_positive_rate": 0.0859,
-    "tn": 8877,
-    "fp": 834,
-    "fn": 1683,
-    "tp": 11150,
-    "zero_day_flags_total": 3191,
-    "zero_day_true_attacks": 2626,
-    "confidence_threshold": 0.65
+    "binary_accuracy": 0.890347764371895,
+    "binary_precision": 0.9302383522963209,
+    "binary_recall": 0.8728278656588483,
+    "binary_f1_score": 0.9006191203666479,
+    "false_positive_rate": 0.0865,
+    "tn": 8871,
+    "fp": 840,
+    "fn": 1632,
+    "tp": 11201,
+    "zero_day_flags_total": 2647,
+    "zero_day_true_attacks": 2094,
+    "confidence_threshold": 0.65,
+    "per_family_exact_recall": {
+      "dos": 0.8412,
+      "normal": 0.9135,
+      "probe": 0.6762,
+      "r2l": 0.2687,
+      "u2r": 0.195
+    },
+    "per_family_threat_recall": {
+      "dos": 0.97,
+      "normal": 0.0865,
+      "probe": 0.9715,
+      "r2l": 0.5196,
+      "u2r": 0.92
+    }
   },
   "leave_one_family_out": [
     {
@@ -553,5 +567,9 @@
       "hybrid_flagged_zero_day": 178,
       "hybrid_detection_rate": 0.895
     }
-  ]
+  ],
+  "rare_class_thresholds": {
+    "r2l": 0.03,
+    "u2r": 0.02
+  }
 }

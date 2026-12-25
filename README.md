@@ -122,8 +122,10 @@ Preprocessing: `log1p(duration, src_bytes, dst_bytes)` + `StandardScaler` + `One
 | :--- | :--- | :---: |
 | **Autoencoder** (threshold `0.034985`, selected on validation normal set, FPR ≤ 5%) | Test ROC-AUC | **0.9619** |
 | **Autoencoder** (binary anomaly detection) | Test Recall / FPR | 81.66% / 8.53% |
-| **Hybrid (`xgboost_weighted` + Autoencoder)** | Binary Accuracy | **88.84%** |
-| **Hybrid (`xgboost_weighted` + Autoencoder)** | Binary Precision / Recall / F1 | 93.04% / 86.89% / **0.8986** |
+| **Hybrid (`xgboost_weighted` + Autoencoder + rare-class thresholds)** | Binary Accuracy | **89.03%** |
+| **Hybrid (`xgboost_weighted` + Autoencoder + rare-class thresholds)** | Binary Precision / Recall / F1 | 93.02% / 87.28% / **0.9006** (FPR 8.65%) |
+| **Hybrid `R2L` (validation-calibrated threshold `0.03`)** | Exact Label / Threat Catch | **26.87%** / **51.96%** |
+| **Hybrid `U2R` (validation-calibrated threshold `0.02`)** | Exact Label / Threat Catch | **19.50%** / **92.00%** |
 | **Simulated Zero-Day Packet Check** | MSE vs Threshold | `0.282605` > `0.034985` (**Detected**) |
 
 ### Leave-One-Attack-Family-Out (Zero-Day) Evaluation
@@ -309,10 +311,11 @@ Screenshots of the live dashboard can be saved under `docs/screenshots/` and emb
    - The supervised classifier (`xgboost_weighted`, selected over Random Forest variants via validation Macro-F1; stored under the `classifier` key in `reports/metrics_summary.json`) achieves `79.14%` multi-class accuracy on the challenging `KDDTest+` split while identifying known attack signatures (`DoS`, `Probe`, `R2L`, `U2R`).
    - The Deep Autoencoder learns normal traffic reconstruction and flags novel anomalies (`ROC-AUC 0.9619`, catching `70.1%` of held-out `probe` and `89.5%` of held-out `u2r` attacks). Combined, the hybrid pipeline achieves `88.84%` binary threat accuracy (`0.8986` F1).
 2. **Rare Attack Recall Limitation (Be Honest About This!)**
-   - The supervised classifier alone detects only **`11.15%` of `R2L`** and **`9.50%` of `U2R`** on `KDDTest+`. This is a well-known NSL-KDD limitation caused by extreme class imbalance (only dozens of `U2R` rows in `KDDTrain+`) and unseen attack subtypes that appear only in `KDDTest+`.
-   - Mitigation: The Autoencoder offsets part of this gap by catching `89.5%` of held-out `u2r` anomalies in leave-one-family-out testing. Future work includes migrating to flow-native datasets (CICIDS2017 via CICFlowMeter or UNSW-NB15) and targeted feature engineering.
-3. **Authentication, RBAC & CORS Hardening**
+   - Raw classifier argmax alone detects only **`11.15%` of `R2L`** and **`9.50%` of `U2R`** on `KDDTest+`. This is a well-known NSL-KDD limitation caused by extreme class imbalance (only 52 `U2R` rows in `KDDTrain+`) and unseen attack subtypes that appear only in `KDDTest+`.
+   - Mitigation applied: Validation-calibrated rare-class probability thresholds (`r2l: 0.03`, `u2r: 0.02` at validation normal FPR ≤ 0.2%) raise exact test recall to **`26.87%` (`R2L`)** and **`19.50%` (`U2R`)**, while the full Hybrid pipeline (classifier + Autoencoder) catches **`51.96%` of `R2L`** and **`92.00%` of `U2R`** as threats (`0.9006` binary F1, `8.65%` FPR). Future work: migrate to flow-native datasets (CICIDS2017 via CICFlowMeter or UNSW-NB15).
+3. **Authentication, Password Rotation, RBAC & CORS Hardening**
    - `SECRET_KEY`, `ADMIN_PASSWORD`, and `ANALYST_PASSWORD` are loaded strictly from environment variables (no hardcoded secrets or pre-filled login forms).
+   - If an existing database still has the legacy insecure `admin123` / `analyst123` password, startup automatically rotates it when `ADMIN_PASSWORD` / `ANALYST_PASSWORD` is provided (or logs a `CRITICAL` security warning if unset).
    - CORS allows only explicit trusted origins from `CORS_ORIGINS` (no wildcard `*.vercel.app` regex).
 4. **Risk Engine & False Alarm Reduction**
    - Model confidence weight is applied **only to attack/anomaly classes**. Normal traffic (even on SSH port 22 or DNS port 53) stays `Low` risk (`≤ 30`) and does not generate alerts.

@@ -112,7 +112,7 @@ export default function ModelPerformance() {
       <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-200/90 text-xs flex items-start gap-2.5">
         <AlertCircle className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" />
         <span>
-          <strong>Known limitation:</strong> The supervised classifier alone detects only ~11% of <strong>R2L</strong> and ~9.5% of <strong>U2R</strong> attacks on <code>KDDTest+</code> due to severe class imbalance and unseen test attack subtypes. The Autoencoder partially offsets this on novel anomalies (see Leave-One-Attack-Family-Out table below).
+          <strong>Known limitation:</strong> Raw classifier argmax alone detects ~11.15% of <strong>R2L</strong> and ~9.50% of <strong>U2R</strong> on <code>KDDTest+</code> due to extreme class imbalance and unseen test subtypes. With validation-calibrated rare-class thresholds (<code>r2l: 0.03</code>, <code>u2r: 0.02</code>), exact recall improves to <strong>26.87% (R2L)</strong> and <strong>19.50% (U2R)</strong>, while the full Hybrid pipeline catches <strong>51.96% of R2L</strong> and <strong>92.00% of U2R</strong> as threats.
         </span>
       </div>
 

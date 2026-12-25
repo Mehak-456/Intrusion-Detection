@@ -185,3 +185,54 @@ def test_simulated_normal_traffic_stays_mostly_normal():
         f"Too many false alarms on simulated normal traffic: {normal_count}/{total} stayed normal"
     )
 
+
+def test_simulator_r2l_labeled_as_r2l_and_risk_scores_spread():
+    """Verify simulated R2L samples classify as R2L and risk scores spread across Low/Medium/High without saturating at 100."""
+    if not pipeline.load_pipeline():
+        pytest.skip("Trained model artifacts not available.")
+
+    # R2L accuracy check
+    r2l_hits = 0
+    r2l_scores = []
+    for _ in range(20):
+        res = pipeline.predict_packet(simulator.generate_single_packet("r2l"))
+        if res["final_classification"] == "R2L":
+            r2l_hits += 1
+        r2l_scores.append(res["risk_score"])
+    assert r2l_hits / 20 >= 0.80, f"Expected >=80% simulated R2L labeled R2L, got {r2l_hits}/20"
+
+    # Risk spread check: probe < dos < u2r and average attack score < 95 (not saturated at 100)
+    probe_scores = [pipeline.predict_packet(simulator.generate_single_packet("probe"))["risk_score"] for _ in range(10)]
+    dos_scores = [pipeline.predict_packet(simulator.generate_single_packet("dos"))["risk_score"] for _ in range(10)]
+    u2r_scores = [pipeline.predict_packet(simulator.generate_single_packet("u2r"))["risk_score"] for _ in range(10)]
+    assert sum(probe_scores) / len(probe_scores) < 70.0  # Medium
+    assert 60.0 <= sum(dos_scores) / len(dos_scores) < 90.0
+    assert 70.0 <= sum(u2r_scores) / len(u2r_scores) < 96.0
+    assert max(probe_scores + dos_scores + r2l_scores + u2r_scores) < 100.0
+
+
+def test_legacy_default_password_rotates_on_init_db(tmp_path):
+    """If an existing admin row still uses 'admin123', _sync_or_warn_account rotates it when env password is set."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from app.database.models import Base, User
+    from app.database.connection import _sync_or_warn_account
+    from app.utils.security import get_password_hash, verify_password
+
+    db_url = f"sqlite:///{tmp_path / 'rotate_test.db'}"
+    eng = create_engine(db_url)
+    Base.metadata.create_all(bind=eng)
+    Session = sessionmaker(bind=eng)
+    db = Session()
+    try:
+        db.add(User(username="admin", hashed_password=get_password_hash("admin123"), role="admin"))
+        db.commit()
+        _sync_or_warn_account(db, "admin", "admin", "NewStrongPassword!99")
+        db.commit()
+        updated = db.query(User).filter(User.username == "admin").first()
+        assert not verify_password("admin123", updated.hashed_password)
+        assert verify_password("NewStrongPassword!99", updated.hashed_password)
+    finally:
+        db.close()
+
+

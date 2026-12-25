@@ -28,6 +28,7 @@ class RandomForestModel:
             n_jobs=-1,
         )
         self.model_name: str = "Random Forest"
+        self.class_thresholds: Dict[str, float] = {}
         self.is_trained: bool = False
 
     def train(
@@ -103,9 +104,11 @@ class RandomForestModel:
                 if isinstance(loaded, dict) and "model" in loaded:
                     self.model = loaded["model"]
                     self.model_name = loaded.get("name", "Classifier")
+                    self.class_thresholds = loaded.get("class_thresholds", {}) or {}
                 else:
                     self.model = loaded
                     self.model_name = type(loaded).__name__
+                    self.class_thresholds = {}
                 self.is_trained = True
                 logger.info(f"[Classifier] Loaded {self.model_name} from {path}.")
                 return True

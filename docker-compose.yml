@@ -1,6 +1,20 @@
-version: '3.8'
-
 services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: rnids_postgres
+    environment:
+      POSTGRES_DB: rnids
+      POSTGRES_USER: rnids_user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rnids_user -d rnids"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
   rnids-backend:
     build:
       context: .
@@ -8,16 +22,23 @@ services:
     container_name: rnids_app
     ports:
       - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
     environment:
-      - SECRET_KEY=rnids_super_secret_jwt_key_2026_btech_project
-      - SIMULATION_MODE=True
+      - SECRET_KEY=${SECRET_KEY:?Set SECRET_KEY in .env or environment}
+      - DATABASE_URL=postgresql://rnids_user:${POSTGRES_PASSWORD}@postgres:5432/rnids
+      - SIMULATION_MODE=true
       - SIMULATION_INTERVAL_SEC=1.5
+      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:5173,https://intrusion-detection-8afm.vercel.app}
     volumes:
       - ./models:/app/models
       - ./logs:/app/logs
       - ./reports:/app/reports
-      - ./rnids.db:/app/rnids.db
     restart: unless-stopped
+
+volumes:
+  postgres_data:
 
 networks:
   default:

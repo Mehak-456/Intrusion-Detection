@@ -1,12 +1,17 @@
 # Real-Time Network Intrusion Detection System (RNIDS)
 
 [![Python 3.11](https://img.shields.io/badge/Python-3.11-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://python.org)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.109-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.141-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![React](https://img.shields.io/badge/React-18.2-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://reactjs.org)
-[![Scikit-Learn](https://img.shields.io/badge/Scikit--Learn-1.4-F7931E?style=for-the-badge&logo=scikit-learn&logoColor=white)](https://scikit-learn.org)
-[![TensorFlow](https://img.shields.io/badge/TensorFlow-2.15-FF6F00?style=for-the-badge&logo=tensorflow&logoColor=white)](https://tensorflow.org)
+[![Scikit-Learn](https://img.shields.io/badge/Scikit--Learn-1.9-F7931E?style=for-the-badge&logo=scikit-learn&logoColor=white)](https://scikit-learn.org)
+[![XGBoost](https://img.shields.io/badge/XGBoost-3.2-189AB4?style=for-the-badge)](https://xgboost.ai)
+[![TensorFlow](https://img.shields.io/badge/TensorFlow-2.21-FF6F00?style=for-the-badge&logo=tensorflow&logoColor=white)](https://tensorflow.org)
 [![Docker](https://img.shields.io/badge/Docker-Compatible-2496ED?style=for-the-badge&logo=docker&logoColor=white)](https://docker.com)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](LICENSE)
+
+**Live Demo:**
+- **Frontend Dashboard (Vercel):** https://intrusion-detection-8afm.vercel.app/
+- **Backend API & Docs (Render):** https://rnids-backend.onrender.com/docs *(note: Render free tier may take 30–45s to wake from idle; cloud deployment runs in synthetic simulation mode)*
 
 ---
 
@@ -77,21 +82,60 @@ It provides a production-grade FastAPI REST API, a live packet sniffer with auto
 ## ✨ Key Features
 
 1. **Hybrid ML Detection Architecture**:
-   - **Random Forest**: Supervised multi-class classification for known attack categories (`DoS`, `Probe`, `R2L`, `U2R`) achieving >98% accuracy.
-   - **Deep Autoencoder**: Unsupervised neural network trained strictly on normal traffic to detect zero-day threats via reconstruction Mean Squared Error (MSE) thresholding (95th percentile).
+   - **Supervised Classifier (XGBoost / Random Forest)**: Multi-class classification for known attack categories (`DoS`, `Probe`, `R2L`, `U2R`, `normal`) trained with `log1p` byte/duration scaling and One-Hot Encoding fit strictly on the training split. Model selection compares Random Forest baseline, class-weighted RF, RF + SMOTE (train split only), and weighted XGBoost on a held-out validation split. See **Verified Evaluation Results** below for exact test scores.
+   - **Deep Autoencoder**: Unsupervised neural network trained strictly on normal traffic (`122` encoded features) to detect novel anomalies via reconstruction Mean Squared Error (MSE), with the threshold chosen on a held-out validation set (never the test set).
 2. **Dual-Mode Packet Capture Engine**:
-   - **Live Scapy Sniffer**: Captures live network interface packets.
-   - **Real-Time Traffic Simulator**: Generates realistic synthetic web traffic and attack streams for zero-dependency, 100% demoable operation on any Windows/Linux OS without needing elevated Administrator privileges.
+   - **Live Scapy Sniffer**: Captures live network interface packets, aggregates them into bounded bidirectional flows (`OrderedDict` + `collections.deque` with time/size eviction), and computes real rolling 2-second and 100-connection per-host statistics. *(Note: NSL-KDD application-content features like `hot`, `num_failed_logins`, and `root_shell` cannot be inferred from header-only packets and default to `0`; for full payload-independent flow features, retraining on CICIDS2017 with CICFlowMeter is recommended.)*
+   - **Real-Time Traffic Simulator**: Generates synthetic web traffic and attack streams for zero-permission demos on Windows/Linux/cloud hosts. Clearly labeled as simulated in the UI.
 3. **Dynamic Risk Assessment (0–100 Scale)**:
-   - Evaluates ML confidence, Autoencoder MSE reconstruction ratio, target port vulnerability (e.g., SSH, RDP, FTP), and payload length to calculate risk scores and severity levels (`Low 0-30`, `Medium 31-70`, `High 71-100`).
-4. **FastAPI Backend & Interactive Swagger Docs**:
-   - REST endpoints for real-time packet evaluation (`/predict`), alerts (`/alerts`), live capture controls (`/capture`), statistical counters (`/statistics`), and JWT login (`/auth/login`).
-5. **Modern React Dashboard**:
-   - Built with React, Vite, Tailwind CSS, and Recharts. Includes active risk gauges, live traffic graphs, threat timeline, alert management modal, and system health monitors.
-6. **Data Export & Reporting**:
-   - Download security incident reports in **CSV** and **JSON** formats with actionable mitigation recommendations.
-7. **Docker Containerization**:
-   - One-command deployment using Docker Compose (`docker compose up --build`).
+   - Adds ML confidence weight **only for attack/anomaly classes** so high-confidence normal traffic (even on SSH/DNS/HTTPS ports) stays `Low` and never raises false alerts.
+4. **JWT Authentication & Role-Based Access Control (RBAC)**:
+   - Protected endpoints require a valid JWT bearer token signed with `SECRET_KEY` (loaded strictly from environment variable; no hardcoded fallback).
+   - Self-registration always assigns the least-privilege `analyst` role. Privileged actions (`DELETE /alerts/{id}`, `POST /capture/start`, `POST /capture/stop`, `GET /logs`) require `admin`.
+5. **FastAPI Backend & Interactive Swagger Docs**:
+   - REST endpoints for `/predict`, `/alerts`, `/capture`, `/packets`, `/statistics`, `/metrics/models`, `/logs`, and `/auth`.
+6. **Modern React Dashboard & Data Export**:
+   - React, Vite, Tailwind CSS, and Recharts with live risk gauge, traffic delta chart, threat timeline, alert filtering/modals, model evaluation comparison tables, system health console, and CSV/JSON export.
+7. **PostgreSQL & Docker Support**:
+   - Uses SQLite locally and supports managed PostgreSQL (`DATABASE_URL`) on Render and via Docker Compose (`docker compose up --build`).
+
+---
+
+## 📊 Verified Evaluation Results (NSL-KDD `KDDTrain+` / `KDDTest+`)
+
+Preprocessing: `log1p(duration, src_bytes, dst_bytes)` + `StandardScaler` + `OneHotEncoder(handle_unknown="ignore")`, fit strictly on the 80% training split (`100,778` rows → `122` encoded features). Model and threshold selection use the 20% validation split (`25,195` rows); `KDDTest+` (`22,544` rows) is kept untouched until final reporting.
+
+### Classifier Comparison on `KDDTest+`
+
+| Model | Val Macro-F1 | Test Accuracy | Test Weighted F1 | Test Macro F1 | R2L Recall | U2R Recall |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `rf_baseline` | 0.9584 | 74.72% | 0.7020 | 0.4833 | 2.47% | 1.50% |
+| `rf_class_weight` | 0.9630 | 73.80% | 0.6910 | 0.4727 | 0.80% | 1.00% |
+| `rf_smote` (train only) | 0.9749 | 74.29% | 0.7018 | 0.5048 | 4.54% | 6.00% |
+| **`xgboost_weighted` (selected)** | **0.9797** | **79.14%** | **0.7574** | **0.5719** | **11.15%** | **9.50%** |
+
+> Rare classes (`R2L`, `U2R`) remain challenging on NSL-KDD `KDDTest+` due to severe distribution shift and novel test attack subtypes not present in `KDDTrain+`.
+
+### Autoencoder & Hybrid Pipeline on `KDDTest+`
+
+| Pipeline | Metric | Value |
+| :--- | :--- | :---: |
+| **Autoencoder** (threshold `0.034985`, selected on validation normal set, FPR ≤ 5%) | Test ROC-AUC | **0.9619** |
+| **Autoencoder** (binary anomaly detection) | Test Recall / FPR | 81.66% / 8.53% |
+| **Hybrid (`xgboost_weighted` + Autoencoder)** | Binary Accuracy | **88.84%** |
+| **Hybrid (`xgboost_weighted` + Autoencoder)** | Binary Precision / Recall / F1 | 93.04% / 86.89% / **0.8986** |
+| **Simulated Zero-Day Packet Check** | MSE vs Threshold | `0.282605` > `0.034985` (**Detected**) |
+
+### Leave-One-Attack-Family-Out (Zero-Day) Evaluation
+
+Each attack family below was completely excluded from training (`KDDTrain+`) before testing detection rate on `KDDTest+`:
+
+| Held-Out Family | Autoencoder Detection Rate | Hybrid Detection Rate |
+| :--- | :---: | :---: |
+| **`probe`** | 70.1% | **70.4%** |
+| **`u2r`** | 89.5% | **89.5%** |
+
+*(All values are generated directly by `python training/train_models.py` and saved to `reports/metrics_summary.json`.)*
 
 ---
 
@@ -145,8 +189,15 @@ RNIDS/
 ### Step 1: Clone Repository & Setup Environment
 
 ```bash
-git clone https://github.com/your-username/RNIDS.git
-cd RNIDS
+git clone https://github.com/Mehak-456/Intrusion-Detection.git
+cd Intrusion-Detection
+```
+
+Copy `.env.example` to `.env` and set a strong `SECRET_KEY` (required):
+
+```bash
+cp .env.example .env
+python -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
 **Quick setup (Windows — recommended):**
@@ -245,17 +296,23 @@ pytest
 
 ---
 
-## 🎓 Interview Explanation & Technical Defense Guide
+## 📸 Dashboard Screenshots
 
-When presenting this project during technical interviews or college viva examinations:
+Screenshots of the live dashboard can be saved under `docs/screenshots/` and embedded here, or explored directly in the [Live Demo](https://intrusion-detection-8afm.vercel.app/).
+
+---
+
+## 🎓 Technical Defense & Architecture Notes
 
 1. **Why Hybrid ML?**
-   - Signature detection (Random Forest) is exceptionally fast and accurate (>98%) for known attack patterns, but cannot catch novel threats.
-   - Deep Autoencoders excel at anomaly detection by learning normal traffic patterns. Unusually high reconstruction error (MSE > 95th percentile threshold) flags unknown zero-day attacks.
-2. **How does the Risk Engine work?**
-   - It combines prediction probability, reconstruction loss ratio, vulnerability of target port (e.g. SSH 22, RDP 3389), and payload length into a weighted formula outputting a normalized 0-100 score.
-3. **How is packet capture handled without admin rights?**
-   - The system features a dual-mode engine: Scapy live capture (when Npcap/admin is present) and an active Traffic Simulator that streams realistic flow packets for 100% demo reliability.
+   - The supervised classifier (weighted XGBoost, selected over Random Forest variants via validation Macro-F1) achieves `79.14%` multi-class accuracy on the challenging `KDDTest+` split while identifying known attack signatures (`DoS`, `Probe`, `R2L`, `U2R`).
+   - The Deep Autoencoder learns normal traffic reconstruction and flags novel anomalies (`ROC-AUC 0.9619`, catching `70.1%` of held-out `probe` and `89.5%` of held-out `u2r` attacks). Combined, the hybrid pipeline achieves `88.84%` binary threat accuracy (`0.8986` F1).
+2. **How does the Risk Engine prevent false alarms?**
+   - Model confidence weight is applied **only to attack/anomaly classes**. Normal traffic (even on SSH port 22 or DNS port 53) stays `Low` risk (`≤ 30`) and does not generate alerts.
+3. **How is packet capture handled safely?**
+   - Live Scapy capture uses bounded `OrderedDict` flow tables and `collections.deque` rolling windows to avoid unbounded memory growth. In cloud/no-admin environments, the simulator provides clearly labeled synthetic NSL-KDD traffic.
+4. **CI & Reproducibility**
+   - Exact library versions are pinned in `requirements.txt`. GitHub Actions (`.github/workflows/ci.yml`) runs `pytest` (including auth, RBAC, hybrid decision, risk, flow extraction, and isolated `tmp_path` ML tests) and `npm run build` on every push and pull request.
 
 ---
 

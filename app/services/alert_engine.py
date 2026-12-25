@@ -47,9 +47,10 @@ def process_prediction_and_alert(
     )
     db.add(pred_record)
 
-    # 3. Create Alert if Threat or Risk Score > 30
+    # 3. Create Alert only when hybrid pipeline flags a threat / anomaly (never on normal traffic)
     alert_record = None
-    if inference_result["is_threat"] or inference_result["risk_score"] > 30:
+    is_normal = inference_result["final_classification"].lower() == "normal"
+    if inference_result["is_threat"] and not is_normal:
         alert_record = Alert(
             attack_type=inference_result["final_classification"],
             risk_score=inference_result["risk_score"],

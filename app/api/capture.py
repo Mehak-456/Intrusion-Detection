@@ -3,8 +3,10 @@ Packet Sniffer & Simulation Controller API Routes.
 Allows starting, stopping, and toggling packet sniffing modes (Live Scapy vs Synthetic Traffic Simulator).
 """
 
-from fastapi import APIRouter, Query, HTTPException, status
+from fastapi import APIRouter, Depends, Query, HTTPException, status
 from pydantic import BaseModel
+from app.api.auth import get_current_user, require_admin
+from app.database.models import User
 from app.packet_capture.sniffer import live_sniffer
 from app.packet_capture.simulator import simulator
 from app.utils.logger import logger
@@ -21,7 +23,7 @@ class CaptureStatusResponse(BaseModel):
 
 
 @router.get("/status", response_model=CaptureStatusResponse)
-def get_capture_status():
+def get_capture_status(current_user: User = Depends(get_current_user)):
     """Returns status of live sniffer and simulator background threads."""
     sim_running = simulator.is_running
     live_running = live_sniffer.is_running
@@ -45,7 +47,8 @@ def get_capture_status():
 @router.post("/start")
 def start_capture_engine(
     mode: str = Query("simulation", pattern="^(simulation|live)$"),
-    interval: float = Query(1.5, ge=0.2, le=10.0)
+    interval: float = Query(1.5, ge=0.2, le=10.0),
+    current_user: User = Depends(require_admin)
 ):
     """Starts traffic capture or simulation engine."""
     if mode == "live":
@@ -64,7 +67,7 @@ def start_capture_engine(
 
 
 @router.post("/stop")
-def stop_capture_engine():
+def stop_capture_engine(current_user: User = Depends(require_admin)):
     """Stops both live sniffer and simulator background threads."""
     live_sniffer.stop()
     simulator.stop()

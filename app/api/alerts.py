@@ -9,7 +9,8 @@ from pydantic import BaseModel, ConfigDict
 from typing import List, Optional
 from datetime import datetime
 from app.database.connection import get_db
-from app.database.models import Alert
+from app.database.models import Alert, User
+from app.api.auth import get_current_user, require_admin
 from app.services.export_service import export_alerts_to_csv, export_alerts_to_json
 
 router = APIRouter(prefix="/alerts", tags=["Security Alerts"])
@@ -38,7 +39,8 @@ def get_alerts(
     search: Optional[str] = Query(None, description="Search by IP or Attack Type"),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
     """Retrieves paginated security alerts with optional search & severity filtering."""
     query = db.query(Alert)
@@ -59,7 +61,11 @@ def get_alerts(
 
 
 @router.put("/{alert_id}/read", response_model=AlertResponse)
-def mark_alert_as_read(alert_id: int, db: Session = Depends(get_db)):
+def mark_alert_as_read(
+    alert_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
     """Marks a specific security alert as acknowledged/read."""
     alert = db.query(Alert).filter(Alert.id == alert_id).first()
     if not alert:
@@ -71,7 +77,11 @@ def mark_alert_as_read(alert_id: int, db: Session = Depends(get_db)):
 
 
 @router.delete("/{alert_id}")
-def delete_alert(alert_id: int, db: Session = Depends(get_db)):
+def delete_alert(
+    alert_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_admin)
+):
     """Deletes a security alert from the database."""
     alert = db.query(Alert).filter(Alert.id == alert_id).first()
     if not alert:
@@ -82,7 +92,10 @@ def delete_alert(alert_id: int, db: Session = Depends(get_db)):
 
 
 @router.get("/export/csv")
-def download_alerts_csv(db: Session = Depends(get_db)):
+def download_alerts_csv(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
     """Exports all security alerts as downloadable CSV file."""
     csv_content = export_alerts_to_csv(db)
     return Response(
@@ -93,7 +106,10 @@ def download_alerts_csv(db: Session = Depends(get_db)):
 
 
 @router.get("/export/json")
-def download_alerts_json(db: Session = Depends(get_db)):
+def download_alerts_json(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
     """Exports all security alerts as structured JSON payload."""
     json_data = export_alerts_to_json(db)
     return json_data

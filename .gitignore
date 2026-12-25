@@ -51,6 +51,7 @@ frontend/.venv/
 .idea/
 .DS_Store
 Thumbs.db
+.pytest_cache/
 
 # Environment Variables
 .env

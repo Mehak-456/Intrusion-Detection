@@ -23,7 +23,9 @@ export default function Navbar({ activeCapture, toggleCapture }) {
         {/* Capture Mode Toggle */}
         <button
           onClick={toggleCapture}
-          className={`flex items-center space-x-2 px-3 py-1.5 rounded-lg text-xs font-medium border transition-all ${
+          disabled={user?.role !== 'admin'}
+          title={user?.role === 'admin' ? 'Toggle capture engine' : 'Administrator role required to control capture engine'}
+          className={`flex items-center space-x-2 px-3 py-1.5 rounded-lg text-xs font-medium border transition-all disabled:opacity-75 disabled:cursor-not-allowed ${
             activeCapture
               ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20'
               : 'bg-rose-500/10 border-rose-500/30 text-rose-400 hover:bg-rose-500/20'

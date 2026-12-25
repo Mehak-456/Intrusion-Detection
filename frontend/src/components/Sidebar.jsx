@@ -45,7 +45,7 @@ export default function Sidebar({ activeTab, setActiveTab }) {
 
       <div className="p-3 glass-panel rounded-xl text-xs space-y-1 border-dark-border">
         <p className="font-semibold text-gray-300">Hybrid ML Engine</p>
-        <p className="text-gray-500 text-[11px]">Random Forest + Deep Autoencoder</p>
+        <p className="text-gray-500 text-[11px]">RF / XGBoost + Deep Autoencoder</p>
         <div className="pt-2 flex items-center justify-between text-[10px] text-gray-400 font-mono">
           <span>Status:</span>
           <span className="text-emerald-400 flex items-center gap-1">

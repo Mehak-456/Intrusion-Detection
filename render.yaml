@@ -1,3 +1,9 @@
+databases:
+  - name: rnids-db
+    plan: free
+    databaseName: rnids
+    user: rnids_user
+
 services:
   - type: web
     name: rnids-backend
@@ -11,3 +17,11 @@ services:
         value: 3.11.9
       - key: SIMULATION_MODE
         value: "true"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: rnids-db
+          property: connectionString
+      - key: CORS_ORIGINS
+        value: "https://intrusion-detection-8afm.vercel.app,https://intrusion-detection-8afm-hozwxl98m-mehak-456s-projects.vercel.app,http://localhost:5173"

@@ -11,10 +11,12 @@ from app.database.models import Base, User
 from app.utils.security import get_password_hash
 from app.utils.logger import logger
 
-# Create SQLAlchemy Engine
+# Create SQLAlchemy Engine (supports SQLite locally and PostgreSQL in production)
+_is_sqlite = settings.DATABASE_URL.startswith("sqlite")
 engine = create_engine(
     settings.DATABASE_URL,
-    connect_args={"check_same_thread": False} if "sqlite" in settings.DATABASE_URL else {}
+    connect_args={"check_same_thread": False} if _is_sqlite else {},
+    pool_pre_ping=True
 )
 
 # Session Local factory

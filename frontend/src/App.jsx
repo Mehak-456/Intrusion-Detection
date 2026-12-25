@@ -31,6 +31,7 @@ function MainContent() {
   }, [user]);
 
   const toggleCapture = async () => {
+    if (user?.role !== 'admin') return;
     try {
       if (activeCapture) {
         await captureAPI.stop();
@@ -62,7 +63,7 @@ function MainContent() {
       <div className="flex-1 flex overflow-hidden">
         <Sidebar activeTab={activeTab} setActiveTab={setActiveTab} />
         <main className="flex-1 overflow-y-auto p-6">
-          {activeTab === 'dashboard' && <Dashboard />}
+          {activeTab === 'dashboard' && <Dashboard onNavigate={setActiveTab} />}
           {activeTab === 'traffic' && <LiveTraffic />}
           {activeTab === 'timeline' && <ThreatTimeline />}
           {activeTab === 'alerts' && <AlertsPage />}

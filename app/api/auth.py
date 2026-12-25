@@ -32,8 +32,7 @@ class UserProfileResponse(BaseModel):
 
 class RegisterRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=50)
-    password: str = Field(..., min_length=4, max_length=100)
-    role: Optional[str] = Field("analyst", pattern="^(admin|analyst)$")
+    password: str = Field(..., min_length=6, max_length=100)
 
 
 def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)) -> User:
@@ -51,6 +50,16 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
     return user
+
+
+def require_admin(current_user: User = Depends(get_current_user)) -> User:
+    """Dependency enforcing admin role for privileged operations."""
+    if current_user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator privileges required for this action."
+        )
+    return current_user
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -94,7 +103,7 @@ def register_new_user(
     new_user = User(
         username=user_in.username,
         hashed_password=get_password_hash(user_in.password),
-        role=user_in.role or "analyst"
+        role="analyst"  # Self-registered users always receive least-privilege analyst role
     )
     db.add(new_user)
     db.commit()

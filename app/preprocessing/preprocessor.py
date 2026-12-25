@@ -1,19 +1,20 @@
 """
 Data Preprocessing Engine for RNIDS.
-Handles NSL-KDD dataset loading, cleaning, categorical encoding, feature scaling,
-and single-packet real-time feature vector transformation.
+Handles NSL-KDD dataset loading, cleaning, log1p transformation of skewed byte/duration
+features, One-Hot Encoding of categorical features (fit strictly on training data),
+StandardScaler normalization, and single-packet real-time feature vector transformation.
 """
 
 import os
 import joblib
 import pandas as pd
 import numpy as np
-from typing import Dict, Any, Tuple
-from sklearn.preprocessing import StandardScaler, LabelEncoder
+from typing import Dict, Any, Tuple, List, Optional
+from sklearn.preprocessing import StandardScaler, OneHotEncoder, LabelEncoder
 from app.config.settings import settings
 from app.utils.logger import logger
 
-# 41 feature columns of NSL-KDD dataset
+# 41 raw feature columns of NSL-KDD dataset
 FEATURE_NAMES = [
     "duration", "protocol_type", "service", "flag", "src_bytes", "dst_bytes",
     "land", "wrong_fragment", "urgent", "hot", "num_failed_logins", "logged_in",
@@ -29,6 +30,8 @@ FEATURE_NAMES = [
 ]
 
 CATEGORICAL_FEATURES = ["protocol_type", "service", "flag"]
+NUMERIC_FEATURES = [f for f in FEATURE_NAMES if f not in CATEGORICAL_FEATURES]
+LOG_TRANSFORM_FEATURES = ["duration", "src_bytes", "dst_bytes"]
 
 # Attack category mappings
 ATTACK_MAP = {
@@ -44,101 +47,168 @@ ATTACK_MAP = {
 }
 
 
+def load_nsl_kdd_dataframe(path: str) -> pd.DataFrame:
+    """Loads an NSL-KDD CSV file (43 columns) and adds macro_label column."""
+    df = pd.read_csv(path, header=None)
+    columns = FEATURE_NAMES + ["label", "difficulty"]
+    df.columns = columns
+    df["label_clean"] = df["label"].astype(str).str.strip().str.lower().str.rstrip(".")
+    df["macro_label"] = df["label_clean"].map(
+        lambda x: ATTACK_MAP.get(x, "dos" if x != "normal" else "normal")
+    )
+    return df
+
+
+def _apply_log1p(df_num: pd.DataFrame) -> pd.DataFrame:
+    """Applies log1p to heavy-tailed non-negative features (duration, src_bytes, dst_bytes)."""
+    out = df_num.copy()
+    for col in LOG_TRANSFORM_FEATURES:
+        if col in out.columns:
+            vals = pd.to_numeric(out[col], errors="coerce").fillna(0.0).clip(lower=0.0)
+            out[col] = np.log1p(vals)
+    return out
+
+
 class DataPreprocessor:
     def __init__(self):
         self.scaler = StandardScaler()
-        self.label_encoders: Dict[str, LabelEncoder] = {}
+        self.ohe = OneHotEncoder(handle_unknown="ignore", sparse_output=False, dtype=np.float32)
         self.target_encoder = LabelEncoder()
-        self.feature_names = FEATURE_NAMES
-        
-    def fit_transform_dataset(self, train_path: str, test_path: str) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """Loads NSL-KDD raw files, cleans, encodes, normalizes features, and saves transformers."""
+        self.raw_feature_names: List[str] = list(FEATURE_NAMES)
+        self.numeric_features: List[str] = list(NUMERIC_FEATURES)
+        self.categorical_features: List[str] = list(CATEGORICAL_FEATURES)
+        self.log_features: List[str] = list(LOG_TRANSFORM_FEATURES)
+        self.feature_names: List[str] = list(FEATURE_NAMES)
+        self.encoding_mode: str = "onehot_log1p"
+        # Legacy fallback for older saved LabelEncoder artifacts
+        self.label_encoders: Dict[str, LabelEncoder] = {}
+        self.is_fitted: bool = False
+
+    def fit_transform_df(
+        self, X_train_df: pd.DataFrame, y_train: pd.Series
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        """Fits log1p + StandardScaler + OneHotEncoder strictly on training data and transforms it."""
+        X_num = _apply_log1p(X_train_df[self.numeric_features].apply(pd.to_numeric, errors="coerce").fillna(0.0))
+        X_num_scaled = self.scaler.fit_transform(X_num.values.astype(np.float64)).astype(np.float32)
+
+        X_cat = X_train_df[self.categorical_features].astype(str)
+        X_cat_ohe = self.ohe.fit_transform(X_cat).astype(np.float32)
+
+        X_combined = np.hstack([X_num_scaled, X_cat_ohe])
+        ohe_names = list(self.ohe.get_feature_names_out(self.categorical_features))
+        self.feature_names = list(self.numeric_features) + ohe_names
+        self.encoding_mode = "onehot_log1p"
+
+        y_encoded = self.target_encoder.fit_transform(y_train)
+        self.is_fitted = True
+        return X_combined, y_encoded
+
+    def transform_df(self, X_df: pd.DataFrame) -> np.ndarray:
+        """Transforms a DataFrame using the already-fitted scaler and OneHotEncoder."""
+        if not self.is_fitted:
+            raise RuntimeError("DataPreprocessor is not fitted or loaded.")
+        X_num = _apply_log1p(X_df[self.numeric_features].apply(pd.to_numeric, errors="coerce").fillna(0.0))
+        X_num_scaled = self.scaler.transform(X_num.values.astype(np.float64)).astype(np.float32)
+        X_cat = X_df[self.categorical_features].astype(str)
+        X_cat_ohe = self.ohe.transform(X_cat).astype(np.float32)
+        return np.hstack([X_num_scaled, X_cat_ohe])
+
+    def fit_transform_dataset(
+        self, train_path: str, test_path: str, save: bool = True, model_dir: Optional[str] = None
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """Loads NSL-KDD train/test CSVs, fits strictly on train, transforms test, and saves artifacts."""
         logger.info(f"[Preprocessor] Loading raw datasets from {train_path} and {test_path}...")
-        
-        # Load CSVs (NSL-KDD has 43 columns: 41 features + label + difficulty score)
-        train_df = pd.read_csv(train_path, header=None)
-        test_df = pd.read_csv(test_path, header=None)
-        
-        columns = FEATURE_NAMES + ["label", "difficulty"]
-        train_df.columns = columns
-        test_df.columns = columns
-        
-        # Map specific attack labels to macro classes ("normal", "dos", "probe", "r2l", "u2r")
-        train_df["macro_label"] = train_df["label"].str.lower().map(lambda x: ATTACK_MAP.get(x, "dos" if x != "normal" else "normal"))
-        test_df["macro_label"] = test_df["label"].str.lower().map(lambda x: ATTACK_MAP.get(x, "dos" if x != "normal" else "normal"))
-        
-        X_train = train_df[FEATURE_NAMES].copy()
-        y_train = train_df["macro_label"].copy()
-        
-        X_test = test_df[FEATURE_NAMES].copy()
-        y_test = test_df["macro_label"].copy()
-        
-        # Fit Categorical Encoders
-        for col in CATEGORICAL_FEATURES:
-            le = LabelEncoder()
-            # Combine categories to handle unseen values gracefully
-            combined = pd.concat([X_train[col], X_test[col]]).astype(str)
-            le.fit(combined)
-            X_train[col] = le.transform(X_train[col].astype(str))
-            X_test[col] = le.transform(X_test[col].astype(str))
-            self.label_encoders[col] = le
-            
-        # Fit Target Encoder
-        y_train_encoded = self.target_encoder.fit_transform(y_train)
-        y_test_encoded = self.target_encoder.transform(y_test)
-        
-        # Fit StandardScaler
-        X_train_scaled = self.scaler.fit_transform(X_train)
-        X_test_scaled = self.scaler.transform(X_test)
-        
-        # Save Artifacts
-        self.save_artifacts()
-        logger.info(f"[Preprocessor] Preprocessing complete. Target classes: {list(self.target_encoder.classes_)}")
-        
-        return X_train_scaled, y_train_encoded, X_test_scaled, y_test_encoded
+        train_df = load_nsl_kdd_dataframe(train_path)
+        test_df = load_nsl_kdd_dataframe(test_path)
 
-    def save_artifacts(self) -> None:
-        """Saves fitted scaler, encoders, and feature list to disk."""
-        joblib.dump(self.scaler, settings.SCALER_PATH)
+        X_train, y_train = self.fit_transform_df(train_df[FEATURE_NAMES], train_df["macro_label"])
+        X_test = self.transform_df(test_df[FEATURE_NAMES])
+        y_test = self.target_encoder.transform(test_df["macro_label"])
+
+        if save:
+            self.save_artifacts(model_dir=model_dir)
+        logger.info(
+            f"[Preprocessor] Complete. Encoded features: {X_train.shape[1]}, "
+            f"Target classes: {list(self.target_encoder.classes_)}"
+        )
+        return X_train, y_train, X_test, y_test
+
+    def save_artifacts(self, model_dir: Optional[str] = None) -> None:
+        """Saves fitted scaler, encoders, and transformed feature names to disk."""
+        target_dir = model_dir or settings.MODEL_DIR
+        os.makedirs(target_dir, exist_ok=True)
+        joblib.dump(self.scaler, os.path.join(target_dir, "scaler.pkl"))
         joblib.dump({
-            "categorical": self.label_encoders,
-            "target": self.target_encoder
-        }, settings.ENCODER_PATH)
-        joblib.dump(self.feature_names, settings.FEATURE_NAMES_PATH)
-        logger.info(f"[Preprocessor] Artifacts saved to {settings.MODEL_DIR}")
+            "encoding_mode": self.encoding_mode,
+            "ohe": self.ohe,
+            "target": self.target_encoder,
+            "numeric_features": self.numeric_features,
+            "categorical_features": self.categorical_features,
+            "log_features": self.log_features,
+        }, os.path.join(target_dir, "label_encoder.pkl"))
+        joblib.dump(self.feature_names, os.path.join(target_dir, "feature_names.pkl"))
+        logger.info(f"[Preprocessor] Artifacts saved to {target_dir}")
 
-    def load_artifacts(self) -> bool:
-        """Loads fitted transformers from disk."""
+    def load_artifacts(self, model_dir: Optional[str] = None) -> bool:
+        """Loads fitted transformers from disk (supports both new OHE+log1p and legacy LabelEncoder)."""
+        target_dir = model_dir or settings.MODEL_DIR
+        scaler_path = os.path.join(target_dir, "scaler.pkl")
+        encoder_path = os.path.join(target_dir, "label_encoder.pkl")
+        feat_path = os.path.join(target_dir, "feature_names.pkl")
         try:
-            if not os.path.exists(settings.SCALER_PATH) or not os.path.exists(settings.ENCODER_PATH):
+            if not os.path.exists(scaler_path) or not os.path.exists(encoder_path):
                 return False
-            self.scaler = joblib.load(settings.SCALER_PATH)
-            encoders = joblib.load(settings.ENCODER_PATH)
-            self.label_encoders = encoders["categorical"]
+            self.scaler = joblib.load(scaler_path)
+            encoders = joblib.load(encoder_path)
             self.target_encoder = encoders["target"]
-            self.feature_names = joblib.load(settings.FEATURE_NAMES_PATH)
+            if encoders.get("encoding_mode") == "onehot_log1p" and "ohe" in encoders:
+                self.encoding_mode = "onehot_log1p"
+                self.ohe = encoders["ohe"]
+                self.numeric_features = encoders.get("numeric_features", list(NUMERIC_FEATURES))
+                self.categorical_features = encoders.get("categorical_features", list(CATEGORICAL_FEATURES))
+                self.log_features = encoders.get("log_features", list(LOG_TRANSFORM_FEATURES))
+                self.label_encoders = {}
+            else:
+                self.encoding_mode = "legacy_label"
+                self.label_encoders = encoders.get("categorical", {})
+            if os.path.exists(feat_path):
+                self.feature_names = joblib.load(feat_path)
+            self.is_fitted = True
             return True
         except Exception as e:
             logger.error(f"[Preprocessor] Failed to load preprocessor artifacts: {e}")
             return False
 
     def transform_single_packet(self, raw_features: Dict[str, Any]) -> np.ndarray:
-        """Transforms a single raw packet feature dictionary into scaled 2D numpy array [1, 41]."""
+        """Transforms a single raw packet feature dictionary into scaled 2D numpy array [1, n_features]."""
+        if not self.is_fitted:
+            raise RuntimeError("DataPreprocessor is not fitted or loaded.")
+
+        if self.encoding_mode == "onehot_log1p":
+            num_vals = []
+            for feat in self.numeric_features:
+                val = float(raw_features.get(feat, 0.0) or 0.0)
+                if feat in self.log_features:
+                    val = float(np.log1p(max(0.0, val)))
+                num_vals.append(val)
+            X_num_scaled = self.scaler.transform(np.array([num_vals], dtype=np.float64)).astype(np.float32)
+
+            cat_vals = [[str(raw_features.get(feat, "")) for feat in self.categorical_features]]
+            cat_df = pd.DataFrame(cat_vals, columns=self.categorical_features)
+            X_cat_ohe = self.ohe.transform(cat_df).astype(np.float32)
+            return np.hstack([X_num_scaled, X_cat_ohe])
+
+        # Legacy LabelEncoder fallback
         row = []
         for feat in FEATURE_NAMES:
             val = raw_features.get(feat, 0)
             if feat in CATEGORICAL_FEATURES and feat in self.label_encoders:
                 le = self.label_encoders[feat]
                 str_val = str(val)
-                if str_val in le.classes_:
-                    val = le.transform([str_val])[0]
-                else:
-                    val = 0
+                val = le.transform([str_val])[0] if str_val in le.classes_ else 0
             row.append(float(val))
-            
         df_row = pd.DataFrame([row], columns=FEATURE_NAMES)
-        scaled_vector = self.scaler.transform(df_row)
-        return scaled_vector
+        return self.scaler.transform(df_row)
 
 
 preprocessor = DataPreprocessor()

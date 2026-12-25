@@ -5,13 +5,14 @@ Provides threat distributions, risk gauges, model evaluation metrics, and histor
 
 import os
 import json
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import func, text
 from typing import Dict, Any, List
 from datetime import datetime, timedelta, timezone
+from app.api.auth import get_current_user
 from app.database.connection import get_db
-from app.database.models import Alert, Prediction, PacketLog
+from app.database.models import Alert, Prediction, PacketLog, User
 from app.config.settings import settings
 from app.ml.pipeline import pipeline
 
@@ -25,7 +26,10 @@ router = APIRouter(tags=["Statistics & Metrics"])
 
 
 @router.get("/statistics")
-def get_dashboard_statistics(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_dashboard_statistics(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+) -> Dict[str, Any]:
     """Provides high-level dashboard metrics: total packets, alerts, active risk level, attack breakdown."""
     total_packets = db.query(PacketLog).count()
     total_alerts = db.query(Alert).count()
@@ -35,7 +39,7 @@ def get_dashboard_statistics(db: Session = Depends(get_db)) -> Dict[str, Any]:
     
     # Recent Risk Trend
     recent_alerts = db.query(Alert).order_by(Alert.timestamp.desc()).limit(10).all()
-    avg_risk = sum([a.risk_score for a in recent_alerts]) / len(recent_alerts) if recent_alerts else 12.0
+    avg_risk = sum([a.risk_score for a in recent_alerts]) / len(recent_alerts) if recent_alerts else 0.0
 
     # Attack Distribution Breakdown
     attack_counts = (
@@ -44,14 +48,6 @@ def get_dashboard_statistics(db: Session = Depends(get_db)) -> Dict[str, Any]:
         .all()
     )
     attack_distribution = [{"name": atype, "value": count} for atype, count in attack_counts]
-    if not attack_distribution:
-        attack_distribution = [
-            {"name": "Normal Traffic", "value": 150},
-            {"name": "DoS Attack", "value": 12},
-            {"name": "Probe / Scan", "value": 8},
-            {"name": "R2L Password Spray", "value": 4},
-            {"name": "Zero-Day Anomaly", "value": 2}
-        ]
 
     # Protocol Distribution
     proto_counts = (
@@ -74,41 +70,23 @@ def get_dashboard_statistics(db: Session = Depends(get_db)) -> Dict[str, Any]:
 
 
 @router.get("/metrics/models")
-def get_model_performance_metrics() -> Dict[str, Any]:
-    """Returns Random Forest and Autoencoder training report & feature importances."""
+def get_model_performance_metrics(
+    current_user: User = Depends(get_current_user)
+) -> Dict[str, Any]:
+    """Returns evaluated model training report & feature importances from disk."""
     report_file = os.path.join(settings.REPORT_DIR, "metrics_summary.json")
     if os.path.exists(report_file):
         with open(report_file, "r") as f:
             return json.load(f)
-            
-    # Default metric summary if training script report not yet generated
-    return {
-        "random_forest": {
-            "accuracy": 0.9845,
-            "precision": 0.9850,
-            "recall": 0.9840,
-            "f1_score": 0.9845,
-            "target_names": ["dos", "normal", "probe", "r2l", "u2r"],
-            "top_features": [
-                {"feature": "src_bytes", "importance": 0.22},
-                {"feature": "dst_bytes", "importance": 0.18},
-                {"feature": "same_srv_rate", "importance": 0.14},
-                {"feature": "serror_rate", "importance": 0.12},
-                {"feature": "count", "importance": 0.09},
-                {"feature": "dst_host_srv_count", "importance": 0.08}
-            ]
-        },
-        "autoencoder": {
-            "threshold": 0.0482,
-            "mean_mse": 0.0124,
-            "max_mse": 0.0891,
-            "use_tensorflow": True
-        }
-    }
+
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail="Model evaluation report not found. Run training/train_models.py to generate verified metrics."
+    )
 
 
 @router.get("/health")
-def get_system_health():
+def get_system_health(db: Session = Depends(get_db)):
     """Returns system operational metrics: CPU usage, RAM memory, ML model state, DB status."""
     if HAS_PSUTIL:
         memory = psutil.virtual_memory()
@@ -116,16 +94,23 @@ def get_system_health():
         mem_pct = memory.percent
         mem_avail = round(memory.available / (1024 * 1024), 2)
     else:
-        cpu_pct = 12.5
-        mem_pct = 42.0
-        mem_avail = 8192.0
+        cpu_pct = None
+        mem_pct = None
+        mem_avail = None
+
+    db_connected = False
+    try:
+        db.execute(text("SELECT 1"))
+        db_connected = True
+    except Exception:
+        db_connected = False
 
     return {
-        "status": "healthy",
+        "status": "healthy" if db_connected else "degraded",
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "cpu_percent": cpu_pct,
         "memory_percent": mem_pct,
         "memory_available_mb": mem_avail,
         "ml_pipeline_ready": pipeline.is_ready,
-        "database_connected": True
+        "database_connected": db_connected
     }

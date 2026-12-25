@@ -1,7 +1,8 @@
 """
 Risk Assessment Engine for RNIDS.
 Computes a normalized Risk Score (0-100 scale) and Severity Level (Low, Medium, High)
-based on ML prediction confidence, Autoencoder reconstruction anomaly, port vulnerability, and payload statistics.
+based on ML prediction confidence (attack classes only), Autoencoder reconstruction anomaly,
+port vulnerability, and payload statistics.
 """
 
 from typing import Dict, Any
@@ -38,11 +39,16 @@ def calculate_risk_score(
     dst_port: int = 0,
     src_bytes: int = 0
 ) -> Dict[str, Any]:
-    """Calculates risk score (0-100), severity class, and security recommendation."""
+    """Calculates risk score (0-100), severity class, and security recommendation.
+
+    Important: Model confidence is ONLY added for attack/anomaly classes so that
+    high-confidence normal traffic (even on SSH/DNS/HTTPS ports) never raises false alerts.
+    """
     cls_lower = classification.lower()
-    
-    if cls_lower == "normal":
-        base_score = 10.0
+    is_normal = (cls_lower == "normal")
+
+    if is_normal:
+        base_score = 5.0
     elif "zero-day" in cls_lower:
         base_score = 75.0
     elif "u2r" in cls_lower:
@@ -56,21 +62,22 @@ def calculate_risk_score(
     else:
         base_score = 40.0
 
-    # ML Confidence Weight (+0 to +15)
-    confidence_weight = rf_confidence * 15.0
-    
+    # ML Confidence Weight (+0 to +15) — ONLY applied for attack / anomaly classes
+    confidence_weight = 0.0 if is_normal else (rf_confidence * 15.0)
+
     # Autoencoder Reconstruction Multiplier (+0 to +20)
-    mse_ratio = (ae_mse / ae_threshold) if ae_threshold > 0 else 1.0
-    if mse_ratio > 1.0:
+    mse_ratio = (ae_mse / ae_threshold) if ae_threshold > 0 else 0.0
+    if not is_normal and mse_ratio > 1.0:
         ae_weight = min(20.0, (mse_ratio - 1.0) * 10.0 + 10.0)
     else:
         ae_weight = 0.0
 
-    # Vulnerable Target Port Weight (+0 to +25)
-    port_name, port_weight = VULNERABLE_PORTS.get(dst_port, ("Other", 0))
+    # Vulnerable Target Port Weight (only full weight on threats; minor exposure for normal traffic)
+    port_name, raw_port_weight = VULNERABLE_PORTS.get(dst_port, ("Other", 0))
+    port_weight = 0.0 if is_normal else float(raw_port_weight)
 
-    # Payload Size Weight
-    payload_weight = 5.0 if src_bytes > 10000 else 0.0
+    # Payload Size Weight (attacks only)
+    payload_weight = 5.0 if (not is_normal and src_bytes > 10000) else 0.0
 
     # Total Score Calculation
     total_score = min(100.0, base_score + confidence_weight + ae_weight + port_weight + payload_weight)
@@ -85,8 +92,11 @@ def calculate_risk_score(
         severity = "Low"
 
     # Actionable Recommendation
-    rec_key = next((k for k in RECOMMENDATIONS if k in cls_lower), "dos" if total_score > 50 else "normal")
-    recommendation = RECOMMENDATIONS.get(rec_key, RECOMMENDATIONS["normal"])
+    if is_normal:
+        recommendation = RECOMMENDATIONS["normal"]
+    else:
+        rec_key = next((k for k in RECOMMENDATIONS if k != "normal" and k in cls_lower), None)
+        recommendation = RECOMMENDATIONS.get(rec_key, RECOMMENDATIONS["dos"])
 
     return {
         "risk_score": total_score,

@@ -4,7 +4,9 @@ Reads latest application runtime logs from file storage for dashboard troublesho
 """
 
 import os
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
+from app.api.auth import require_admin
+from app.database.models import User
 from app.config.settings import settings
 from app.utils.logger import LOG_FILE
 
@@ -12,7 +14,10 @@ router = APIRouter(prefix="/logs", tags=["System Logs"])
 
 
 @router.get("")
-def read_system_logs(lines: int = Query(100, ge=10, le=1000)):
+def read_system_logs(
+    lines: int = Query(100, ge=10, le=1000),
+    current_user: User = Depends(require_admin)
+):
     """Returns the last N lines of system execution log."""
     if not os.path.exists(LOG_FILE):
         return {"logs": ["No log file generated yet."]}

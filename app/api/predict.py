@@ -7,7 +7,9 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
 from typing import Dict, Any, Optional
+from app.api.auth import get_current_user
 from app.database.connection import get_db
+from app.database.models import User
 from app.ml.pipeline import pipeline
 from app.services.alert_engine import process_prediction_and_alert
 from app.utils.logger import logger
@@ -82,7 +84,8 @@ class PredictionResponse(BaseModel):
 @router.post("", response_model=PredictionResponse)
 def predict_network_packet(
     packet_req: PacketPredictionRequest,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
 ):
     """Evaluates network packet features using the hybrid ML pipeline and stores records in the database."""
     if not pipeline.is_ready:

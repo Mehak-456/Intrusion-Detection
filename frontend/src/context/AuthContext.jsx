@@ -32,8 +32,8 @@ export const AuthProvider = ({ children }) => {
     return data;
   };
 
-  const register = async (username, password, role = 'analyst') => {
-    const data = await authAPI.register(username, password, role);
+  const register = async (username, password) => {
+    const data = await authAPI.register(username, password);
     localStorage.setItem('rnids_token', data.access_token);
     setToken(data.access_token);
     setUser({ username: data.username, role: data.role });

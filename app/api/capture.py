@@ -68,7 +68,7 @@ def start_capture_engine(
         if not started:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Failed to start Scapy live sniffer. Ensure Npcap / Administrator privileges are enabled."
+                detail=live_sniffer.last_error or "Failed to start Scapy live sniffer. Ensure Npcap / libpcap and Administrator privileges are enabled."
             )
         return {"status": "success", "message": "Live Scapy sniffer started."}
     else:

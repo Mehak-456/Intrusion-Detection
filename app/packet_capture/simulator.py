@@ -162,9 +162,9 @@ class PacketSimulator:
             root_shell = 0
         elif atype == "r2l":
             if service == "ftp_data":
-                # Real KDDTrain+ warezclient profile (tcp/ftp_data/SF)
+                # Real KDDTrain+ warezclient cluster (tcp/ftp_data/SF, median src_bytes=334, dst_host_count=9)
                 duration = 0
-                src_bytes = random.randint(310, 360)
+                src_bytes = random.randint(325, 340)
                 dst_bytes = 0
                 count = 1
                 srv_count = 1
@@ -172,7 +172,7 @@ class PacketSimulator:
                 rerror_rate = 0.0
                 same_srv_rate = 1.0
                 diff_srv_rate = 0.0
-                dst_host_count = random.randint(5, 25)
+                dst_host_count = random.randint(1, 10)
                 dst_host_srv_count = random.randint(25, 55)
                 dst_host_same_srv_rate = 1.0
                 dst_host_diff_srv_rate = 0.0

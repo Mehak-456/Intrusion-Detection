@@ -112,7 +112,7 @@ export default function ModelPerformance() {
       <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-200/90 text-xs flex items-start gap-2.5">
         <AlertCircle className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" />
         <span>
-          <strong>Known limitation ({metrics?.feature_schema || 'flow_observable_28'}):</strong> Raw classifier argmax alone detects ~14.34% of <strong>R2L</strong> and ~8.50% of <strong>U2R</strong> on <code>KDDTest+</code> due to extreme class imbalance and unseen test subtypes. Validation-calibrated rare-class thresholds ({metrics?.rare_class_thresholds ? Object.entries(metrics.rare_class_thresholds).map(([k, v]) => `${k}: ${v}`).join(', ') : 'r2l, u2r'}) and the Autoencoder help offset this gap.
+          <strong>Prototype limitation ({metrics?.feature_schema || 'flow_observable_28'}):</strong> Classifier is trained on NSL-KDD; raw argmax finds ~14.34% of <strong>R2L</strong> and ~8.50% of <strong>U2R</strong> on <code>KDDTest+</code>. Low-threshold rare-class overrides are disabled for live traffic to prevent normal HTTPS/HTTP false alarms (normal false <code>U2R</code>: {metrics?.hybrid_test_metrics?.normal_false_u2r ?? 0}, <code>R2L</code>: {metrics?.hybrid_test_metrics?.normal_false_r2l ?? 0}).
         </span>
       </div>
 

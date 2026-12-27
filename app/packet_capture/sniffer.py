@@ -56,6 +56,8 @@ class LivePacketSniffer:
         self.is_running: bool = False
         self._sniff_thread: Optional[threading.Thread] = None
         self._worker_thread: Optional[threading.Thread] = None
+        self._startup_event = threading.Event()
+        self.last_error: Optional[str] = None
 
         # Operational telemetry
         self.packets_dropped: int = 0
@@ -69,10 +71,15 @@ class LivePacketSniffer:
         port_expr = " or ".join(f"port {int(p)}" for p in sorted(self.ignore_ports))
         return f"not (host 127.0.0.1 and ({port_expr}))"
 
-    def start(self) -> bool:
-        """Starts both Scapy producer thread and flow-batching consumer worker."""
+    def start(self, startup_timeout: float = 0.6) -> bool:
+        """Starts Scapy producer and verifies the sniffer thread stays alive without error.
+
+        Returns False (and sets `self.last_error`) if libpcap/Npcap is missing, permissions fail,
+        or the sniffer thread exits during startup.
+        """
         if not HAS_SCAPY:
-            logger.error("[Sniffer] Scapy library is not installed or available.")
+            self.last_error = "Scapy library is not installed or available."
+            logger.error(f"[Sniffer] {self.last_error}")
             return False
         if self.is_running:
             return True
@@ -81,13 +88,25 @@ class LivePacketSniffer:
         self.packets_dropped = 0
         self.packets_enqueued = 0
         self.flows_scored = 0
+        self.last_error = None
+        self._startup_event = threading.Event()
         self.is_running = True
-
-        self._worker_thread = threading.Thread(target=self._worker_loop, daemon=True)
-        self._worker_thread.start()
 
         self._sniff_thread = threading.Thread(target=self._sniff_loop, daemon=True)
         self._sniff_thread.start()
+
+        # Wait briefly for any immediate libpcap / permission / driver failure
+        self._startup_event.wait(timeout=startup_timeout)
+
+        if self.last_error is not None or not self.is_running or not self._sniff_thread.is_alive():
+            if self.last_error is None:
+                self.last_error = "Sniffer thread exited immediately after starting (check libpcap / Npcap / permissions)."
+            self.is_running = False
+            logger.error(f"[Sniffer] {self.last_error}")
+            return False
+
+        self._worker_thread = threading.Thread(target=self._worker_loop, daemon=True)
+        self._worker_thread.start()
 
         logger.info(
             f"[Sniffer] Started connection-level queued sniffer on '{self.interface or 'default'}' "
@@ -112,9 +131,15 @@ class LivePacketSniffer:
                 stop_filter=lambda p: not self.is_running,
                 store=False,
             )
+            if self.is_running:
+                self.last_error = "Scapy sniff returned unexpectedly without active capture."
+                self.is_running = False
         except Exception as e:
-            logger.error(f"[Sniffer] Scapy sniffer encountered error (Permission, Driver, or BPF filter): {e}")
+            self.last_error = f"Scapy sniffer failed to start: {e}"
+            logger.error(f"[Sniffer] {self.last_error}")
             self.is_running = False
+        finally:
+            self._startup_event.set()
 
     def _packet_callback(self, packet) -> None:
         """Fast non-blocking producer callback: ignores self-traffic and enqueues header only."""

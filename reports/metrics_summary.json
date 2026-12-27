@@ -474,8 +474,8 @@
     }
   },
   "autoencoder": {
-    "threshold": 0.018223220482468605,
-    "threshold_source": "validation_set",
+    "threshold": 0.013221466913819313,
+    "threshold_source": "validation_combined_kdd_and_modern_normal",
     "selected_percentile": 98,
     "mean_mse": 0.0028282664716243744,
     "max_mse": 1.6100164651870728,
@@ -497,36 +497,74 @@
       "selected_percentile": 98
     },
     "test_metrics": {
-      "threshold": 0.018223220482468605,
-      "accuracy": 0.8147178850248403,
-      "precision": 0.922491214369387,
-      "recall": 0.7363827631886543,
-      "f1_score": 0.8189972700090999,
-      "false_positive_rate": 0.0818,
-      "roc_auc": 0.9552,
-      "tn": 8917,
-      "fp": 794,
-      "fn": 3383,
-      "tp": 9450
+      "threshold": 0.013221466913819313,
+      "accuracy": 0.8673704755145494,
+      "precision": 0.9248165731549417,
+      "recall": 0.834878828021507,
+      "f1_score": 0.8775493488410189,
+      "false_positive_rate": 0.0897,
+      "roc_auc": 0.9598,
+      "tn": 8840,
+      "fp": 871,
+      "fn": 2119,
+      "tp": 10714
     },
     "simulated_zero_day_check": {
-      "autoencoder_mse": 0.047687,
-      "threshold": 0.018223,
+      "autoencoder_mse": 0.067565,
+      "threshold": 0.013221,
       "detected_as_anomaly": true
-    }
+    },
+    "calibration_data": "KDDTrain+ normal + synthetic modern normal (HTTPS, large downloads 100KB-50MB, HTTP, DNS)",
+    "modern_normal_checks": [
+      {
+        "name": "HTTPS browse (small)",
+        "verdict": "normal",
+        "is_threat": false,
+        "ae_mse": 0.001421,
+        "threshold": 0.013221
+      },
+      {
+        "name": "HTTPS download (1.4 MB)",
+        "verdict": "normal",
+        "is_threat": false,
+        "ae_mse": 0.0015,
+        "threshold": 0.013221
+      },
+      {
+        "name": "HTTPS download (15 MB)",
+        "verdict": "normal",
+        "is_threat": false,
+        "ae_mse": 0.001576,
+        "threshold": 0.013221
+      },
+      {
+        "name": "HTTPS download (50 MB)",
+        "verdict": "normal",
+        "is_threat": false,
+        "ae_mse": 0.001628,
+        "threshold": 0.013221
+      },
+      {
+        "name": "HTTP single web",
+        "verdict": "Zero-Day Anomaly",
+        "is_threat": true,
+        "ae_mse": 0.022132,
+        "threshold": 0.013221
+      }
+    ]
   },
   "hybrid_test_metrics": {
-    "binary_accuracy": 0.850736337828247,
-    "binary_precision": 0.9265633447468012,
-    "binary_recall": 0.8012935400919504,
-    "binary_f1_score": 0.8593874054573566,
-    "false_positive_rate": 0.0839,
-    "tn": 8896,
-    "fp": 815,
-    "fn": 2550,
-    "tp": 10283,
-    "zero_day_flags_total": 2276,
-    "zero_day_true_attacks": 1740,
+    "binary_accuracy": 0.8937189496096523,
+    "binary_precision": 0.9271506916591634,
+    "binary_recall": 0.8826463025013637,
+    "binary_f1_score": 0.9043512974051896,
+    "false_positive_rate": 0.0916,
+    "tn": 8821,
+    "fp": 890,
+    "fn": 1506,
+    "tp": 11327,
+    "zero_day_flags_total": 3414,
+    "zero_day_true_attacks": 2802,
     "confidence_threshold": 0.65,
     "normal_false_u2r": 3,
     "normal_false_r2l": 2

@@ -17,7 +17,10 @@
 
 ## 📌 Project Overview
 
-**Real-Time Network Intrusion Detection System (RNIDS)** is an end-to-end, hybrid machine learning and deep learning cybersecurity solution designed to capture network traffic, engineer flow features, classify signature threats (DoS, Probe, R2L, U2R), and detect unknown zero-day anomalies in real time.
+**Real-Time Network Intrusion Detection System (RNIDS)** is an end-to-end **real-time prototype** combining machine learning and deep learning to monitor network flows, classify signature attacks (DoS, Probe, R2L, U2R), and flag unknown anomalies in real time.
+
+> [!NOTE]
+> **Prototype Status:** The supervised classifier is still trained on NSL-KDD (`flow_observable_28`), which does not represent modern encrypted traffic. The Autoencoder is calibrated on `KDDTrain+` normal traffic plus synthetic modern HTTPS/large-download baselines (`training/calibrate_normal_traffic.py`). Treat RNIDS as a **real-time prototype**, not a production-reliable detector, until retrained on CICIDS2017 or your own recorded normal-browsing PCAP (`--pcap`).
 
 Built as a final-year **B.Tech (Artificial Intelligence & Machine Learning)** capstone project, RNIDS combines a **Random Forest Classifier** for known attack signature matching with a **Deep Autoencoder Neural Network** for zero-day reconstruction error anomaly detection. 
 
@@ -120,13 +123,32 @@ It provides a production-grade FastAPI REST API, a live packet sniffer with auto
 
 ### Autoencoder & Hybrid Pipeline on `KDDTest+`
 
+Live rare-class probability overrides (`r2l`/`u2r`) are **disabled** (`class_thresholds = {}`) because low thresholds caused normal HTTPS/HTTP flows to be misclassified as `U2R`/`R2L`. The Autoencoder was recalibrated on `KDDTrain+` normal flows + modern normal HTTPS/HTTP/DNS flows including large downloads (`100 KB – 50 MB`) using `training/calibrate_normal_traffic.py` (threshold `0.013221` chosen on held-out validation normal traffic).
+
 | Pipeline | Metric | Value |
 | :--- | :--- | :---: |
-| **Autoencoder** (threshold `0.018223`, selected on validation normal set, FPR ≤ 5%) | Test ROC-AUC | **0.9552** |
-| **Autoencoder** (binary anomaly detection) | Test Recall / FPR | 73.64% / 8.18% |
-| **Hybrid (`xgboost_weighted` + Autoencoder + rare thresholds `r2l: 0.05, u2r: 0.02`)** | Binary Accuracy | **85.07%** |
-| **Hybrid (`xgboost_weighted` + Autoencoder + rare thresholds)** | Binary Precision / Recall / F1 | 92.66% / 80.13% / **0.8594** (FPR 8.39%) |
-| **Simulated Zero-Day Packet Check** | MSE vs Threshold | `0.047687` > `0.018223` (**Detected**) |
+| **Autoencoder** (threshold `0.013221`, val normal) | Test ROC-AUC | **0.9598** |
+| **Autoencoder** (binary anomaly detection) | Test Recall / Precision / FPR | 83.49% / 92.48% / 8.97% |
+| **Hybrid (`xgboost_weighted` + Autoencoder, NO rare-class override)** | Binary Accuracy | **89.37%** |
+| **Hybrid (`xgboost_weighted` + Autoencoder, NO rare-class override)** | Binary Precision / Recall / F1 | 92.72% / 88.26% / **0.9044** (FPR 9.16%) |
+| **Normal `KDDTest+` false `U2R` / `R2L` labels** | False alarms (`9,711` normal) | **3 `U2R` (0.03%) / 2 `R2L` (0.02%)** |
+| **Simulated Zero-Day Packet Check** | MSE vs Threshold | `0.06757` > `0.013221` (**Detected**) |
+
+### Modern Normal Traffic Checks (via `FlowAggregator`)
+
+| Flow | Verdict | AE MSE vs Threshold (`0.013221`) |
+| :--- | :---: | :---: |
+| HTTPS browse (small) | **`normal`** | `0.00142` |
+| HTTPS download (`1.4 MB`) | **`normal`** | `0.00150` |
+| HTTPS download (`15 MB`) | **`normal`** | `0.00158` |
+| HTTPS download (`50 MB`) | **`normal`** | `0.00163` |
+| HTTP single isolated web flow | `Zero-Day Anomaly` | `0.02213` *(known NSL-KDD shift)* |
+
+To calibrate on your own real network traffic:
+
+```bash
+python training/calibrate_normal_traffic.py --pcap path/to/your_normal_browsing.pcap
+```
 
 ### Leave-One-Attack-Family-Out (Zero-Day) Evaluation
 
@@ -319,8 +341,11 @@ Screenshots of the live dashboard can be saved under `docs/screenshots/` and emb
    - The supervised classifier (`xgboost_weighted`, selected over Random Forest variants via validation Macro-F1; stored under the `classifier` key in `reports/metrics_summary.json`) achieves `79.14%` multi-class accuracy on the challenging `KDDTest+` split while identifying known attack signatures (`DoS`, `Probe`, `R2L`, `U2R`).
    - The Deep Autoencoder learns normal traffic reconstruction and flags novel anomalies (`ROC-AUC 0.9619`, catching `70.1%` of held-out `probe` and `89.5%` of held-out `u2r` attacks). Combined, the hybrid pipeline achieves `88.84%` binary threat accuracy (`0.8986` F1).
 2. **Rare Attack Recall Limitation (Be Honest About This!)**
-   - Raw classifier argmax alone detects only **`11.15%` of `R2L`** and **`9.50%` of `U2R`** on `KDDTest+`. This is a well-known NSL-KDD limitation caused by extreme class imbalance (only 52 `U2R` rows in `KDDTrain+`) and unseen attack subtypes that appear only in `KDDTest+`.
-   - Mitigation applied: Validation-calibrated rare-class probability thresholds (`r2l: 0.03`, `u2r: 0.02` at validation normal FPR ≤ 0.2%) raise exact test recall to **`26.87%` (`R2L`)** and **`19.50%` (`U2R`)**, while the full Hybrid pipeline (classifier + Autoencoder) catches **`51.96%` of `R2L`** and **`92.00%` of `U2R`** as threats (`0.9006` binary F1, `8.65%` FPR). Future work: migrate to flow-native datasets (CICIDS2017 via CICFlowMeter or UNSW-NB15).
+   - Without low-threshold overrides (which were removed because they misclassified normal HTTPS/HTTP as `U2R`/`R2L`), the supervised classifier alone detects only **`14.34%` of `R2L`** and **`8.50%` of `U2R`** on `KDDTest+`. This is a well-known NSL-KDD limitation caused by extreme class imbalance (only 52 `U2R` rows in `KDDTrain+`) and unseen test attack subtypes.
+   - The Autoencoder helps offset novel attacks (catching `89.5%` of held-out `probe` and `80.0%` of held-out `u2r` in leave-one-family-out evaluation), lifting overall hybrid binary F1 to **`0.9044`** (`89.37%` accuracy, `9.16%` FPR).
+   - **Alert Grouping:** Port scans group by `(src_ip, dst_ip, attack_type)` and distributed DoS/SYN floods group by `("*", dst_ip, attack_type)` (ignoring source IP) over a 60s window so 300- or 1,000-source floods create 1 grouped alert instead of flooding the dashboard.
+   - **Live Capture Verification:** `LivePacketSniffer.start()` verifies the Scapy thread initializes and stays alive without error before reporting success (no false success when libpcap/Npcap is missing).
+   - Future work: train on CICIDS2017 PCAPs via `training/train_cicids2017.py` once downloaded locally.
 3. **Authentication, Password Rotation, RBAC & CORS Hardening**
    - `SECRET_KEY`, `ADMIN_PASSWORD`, and `ANALYST_PASSWORD` are loaded strictly from environment variables (no hardcoded secrets or pre-filled login forms).
    - If an existing database still has the legacy insecure `admin123` / `analyst123` password, startup automatically rotates it when `ADMIN_PASSWORD` / `ANALYST_PASSWORD` is provided (or logs a `CRITICAL` security warning if unset).

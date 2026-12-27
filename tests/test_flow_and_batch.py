@@ -224,3 +224,89 @@ def test_no_live_u2r_override_on_normal_https():
     assert cls == "normal"
     assert is_threat is False
 
+
+def test_distributed_syn_flood_grouped_by_target(tmp_path):
+    """A 300-source distributed SYN/DoS flood targeting one host must produce 1 grouped Alert, not 300."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from app.database.models import Base, Alert
+    from app.services.alert_engine import process_prediction_and_alert, reset_alert_dedup
+
+    reset_alert_dedup()
+    eng = create_engine(f"sqlite:///{tmp_path / 'dos_dedup.db'}")
+    Base.metadata.create_all(bind=eng)
+    Session = sessionmaker(bind=eng)
+    db = Session()
+    try:
+        for i in range(300):
+            raw = {
+                "src_ip": f"172.16.{i // 250}.{i % 250 + 1}",
+                "dst_ip": "10.0.0.50",
+                "src_port": 40000 + i,
+                "dst_port": 80,
+                "protocol_type": "tcp",
+                "src_bytes": 0,
+                "dst_bytes": 0,
+                "flag": "S0",
+            }
+            res = {
+                "rf_prediction": "dos", "rf_confidence": 0.99, "autoencoder_mse": 0.25,
+                "is_zero_day": False, "final_classification": "DOS", "is_threat": True,
+                "risk_score": 74.0, "severity": "High",
+                "recommendation": "Block source IP address at firewall.",
+            }
+            process_prediction_and_alert(db, raw, res)
+
+        alerts = db.query(Alert).all()
+        assert len(alerts) == 1
+        assert alerts[0].attack_type == "DOS"
+        assert "300 srcs" in alerts[0].src_ip
+        assert "300 events from 300 unique sources" in alerts[0].recommendation
+    finally:
+        db.close()
+        reset_alert_dedup()
+
+
+def test_live_sniffer_start_returns_false_on_sniff_failure(monkeypatch):
+    """If libpcap/Npcap is missing and sniff() raises immediately, start() must return False."""
+    import app.packet_capture.sniffer as sniffer_mod
+
+    def _fail_sniff(**kwargs):
+        raise OSError("libpcap not found")
+
+    monkeypatch.setattr(sniffer_mod, "HAS_SCAPY", True)
+    monkeypatch.setattr(sniffer_mod, "sniff", _fail_sniff)
+
+    sniffer = sniffer_mod.LivePacketSniffer()
+    assert sniffer.start(startup_timeout=1.0) is False
+    assert sniffer.is_running is False
+    assert sniffer.last_error is not None and "libpcap not found" in sniffer.last_error
+
+
+def test_large_https_download_stays_normal():
+    """A legitimate 15 MB HTTPS download through FlowAggregator must classify as normal."""
+    if not pipeline.load_pipeline():
+        pytest.skip("Trained model artifacts not available.")
+
+    agg = FlowAggregator()
+    pkts = [
+        _hdr(1.0, "192.168.1.5", "93.184.216.34", 52003, 443, "S", 66),
+        _hdr(1.01, "93.184.216.34", "192.168.1.5", 443, 52003, "SA", 66),
+        _hdr(1.02, "192.168.1.5", "93.184.216.34", 52003, 443, "PA", 900),
+    ]
+    for k in range(100):
+        pkts.append(_hdr(1.03 + k * 0.08, "93.184.216.34", "192.168.1.5", 443, 52003, "PA", 150_000))
+    pkts.append(_hdr(9.05, "192.168.1.5", "93.184.216.34", 52003, 443, "FA", 54))
+    pkts.append(_hdr(9.06, "93.184.216.34", "192.168.1.5", 443, 52003, "FA", 54))
+
+    flow = None
+    for p in pkts:
+        out = agg.process_header(p)
+        if out is not None:
+            flow = out
+    assert flow is not None
+    res = pipeline.predict_packet(flow)
+    assert res["final_classification"] == "normal", res
+    assert res["is_threat"] is False
+
+

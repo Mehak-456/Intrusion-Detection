@@ -3,14 +3,17 @@ Shared Connection-Level Flow Aggregator for RNIDS.
 Used identically by BOTH live Scapy capture (`sniffer.py`) and offline PCAP extraction
 (`extract_from_pcap` for training/evaluation), ensuring zero train/live feature mismatch.
 
-Key Design Decisions:
-- Judges CONNECTIONS (completed/expired flows), NOT individual packets or half-open handshakes.
-- Counts COMPLETED connections (not raw packets) in the rolling 2-second FLOW_WINDOW and
-  100-connection per-destination-host window.
-- Outputs ONLY the 28 observable flow-native features (no always-zero `logged_in`, `hot`,
-  `root_shell`, etc.).
-- Ignores the application's own traffic (configurable loopback/API/dashboard ports).
-- Strictly bounded memory via OrderedDict caps and rolling deques.
+Fixes & Safeguards:
+- Judges CONNECTIONS (completed/expired flows), NOT individual packets.
+- Ghost-connection prevention: remembers recently closed connections (FIN+FIN / RST)
+  for `closed_cooldown` seconds (default 5s) and ignores trailing ACKs/retransmits.
+  Only a fresh TCP SYN (without ACK) starts a new connection on the same 5-tuple.
+- Fast unanswered-SYN detection: uses short `syn_timeout` (default 3s) for half-open SYNs
+  and emits immediate `syn_flood` alerts when unanswered SYNs pile up to a destination.
+- No dropped flood evictions: flows evicted when `active_flows` reaches `max_active_flows`
+  are queued in `_evicted_pending` so every evicted flow IS classified and persisted.
+- Ignores the application's own loopback traffic (`8000`, `5173`).
+- Strictly outputs the 28 observable flow-native features (no always-0 content features).
 """
 
 import time
@@ -110,6 +113,16 @@ def _canonical_key(
     return fwd if fwd <= rev else rev
 
 
+def _is_unanswered_syn(flow: Dict[str, Any]) -> bool:
+    return (
+        flow["protocol"] == "tcp"
+        and "S" in flow["flags_seen"]
+        and "A" not in flow["flags_seen"]
+        and "R" not in flow["flags_seen"]
+        and "F" not in flow["flags_seen"]
+    )
+
+
 def _derive_kdd_flag(flow: Dict[str, Any]) -> str:
     """Derives NSL-KDD connection flag from observed TCP lifecycle flags."""
     if flow["protocol"] != "tcp":
@@ -147,24 +160,41 @@ class FlowAggregator:
     def __init__(
         self,
         idle_timeout: float = 15.0,
+        syn_timeout: float = 3.0,
         active_timeout: float = 60.0,
+        closed_cooldown: float = 5.0,
+        syn_flood_threshold: int = 20,
+        syn_alert_cooldown: float = 10.0,
         window_seconds: float = 2.0,
         max_active_flows: int = 10000,
+        max_closed_cache: int = 20000,
         max_flow_window: int = 10000,
         max_dst_hosts: int = 2000,
         dst_host_history_len: int = 100,
         ignore_ports: Optional[Set[int]] = None,
     ):
         self.idle_timeout = idle_timeout
+        self.syn_timeout = syn_timeout
         self.active_timeout = active_timeout
+        self.closed_cooldown = closed_cooldown
+        self.syn_flood_threshold = syn_flood_threshold
+        self.syn_alert_cooldown = syn_alert_cooldown
         self.window_seconds = window_seconds
         self.max_active_flows = max_active_flows
+        self.max_closed_cache = max_closed_cache
         self.max_dst_hosts = max_dst_hosts
         self.dst_host_history_len = dst_host_history_len
         self.ignore_ports: Set[int] = set(ignore_ports) if ignore_ports is not None else set(DEFAULT_IGNORE_PORTS)
 
         self.active_flows: "OrderedDict[Tuple, Dict[str, Any]]" = OrderedDict()
-        # Rolling 2-second window of COMPLETED CONNECTIONS: (end_ts, dst_ip, service, is_serror, is_rerror)
+        # Recently closed 5-tuples to ignore trailing ACKs / retransmits (prevents ghost connections)
+        self.recently_closed: "OrderedDict[Tuple, float]" = OrderedDict()
+        # Evicted / SYN-flood flows waiting to be scored (never silently dropped!)
+        self._pending_emitted: List[Dict[str, Any]] = []
+        # Rate-limit SYN-pileup alerts per dst_ip
+        self._last_syn_alert: Dict[str, float] = {}
+
+        # Rolling 2-second window of COMPLETED CONNECTIONS
         self.flow_window: deque = deque(maxlen=max_flow_window)
         # Per-destination-host history of last 100 COMPLETED CONNECTIONS
         self.dst_host_history: "OrderedDict[str, deque]" = OrderedDict()
@@ -172,20 +202,49 @@ class FlowAggregator:
         # Counters
         self.packets_seen: int = 0
         self.packets_ignored: int = 0
+        self.ghost_packets_ignored: int = 0
         self.flows_completed: int = 0
+        self.flows_evicted: int = 0
 
     def reset(self) -> None:
         self.active_flows.clear()
+        self.recently_closed.clear()
+        self._pending_emitted.clear()
+        self._last_syn_alert.clear()
         self.flow_window.clear()
         self.dst_host_history.clear()
         self.packets_seen = 0
         self.packets_ignored = 0
+        self.ghost_packets_ignored = 0
         self.flows_completed = 0
+        self.flows_evicted = 0
+
+    def pop_pending_flows(self) -> List[Dict[str, Any]]:
+        """Drains evicted or SYN-flood flows so the worker scores every single one."""
+        if not self._pending_emitted:
+            return []
+        drained = self._pending_emitted
+        self._pending_emitted = []
+        return drained
 
     def _prune_flow_window(self, now: float) -> None:
         cutoff = now - self.window_seconds
         while self.flow_window and self.flow_window[0][0] < cutoff:
             self.flow_window.popleft()
+
+    def _prune_recently_closed(self, now: float) -> None:
+        cutoff = now - self.closed_cooldown
+        while self.recently_closed:
+            oldest_key, closed_ts = next(iter(self.recently_closed.items()))
+            if closed_ts < cutoff or len(self.recently_closed) > self.max_closed_cache:
+                self.recently_closed.popitem(last=False)
+            else:
+                break
+
+    def _record_closed(self, key: Tuple, now: float) -> None:
+        self._prune_recently_closed(now)
+        self.recently_closed[key] = now
+        self.recently_closed.move_to_end(key)
 
     def _finalize_flow(self, flow: Dict[str, Any], now: float, reason: str) -> Dict[str, Any]:
         """Computes the 28 observable connection-level features for a completed/expired flow."""
@@ -205,7 +264,6 @@ class FlowAggregator:
         is_serror = 1.0 if flag in ("S0", "S1", "S2", "S3") else 0.0
         is_rerror = 1.0 if flag in ("REJ", "RSTO", "RSTR", "RSTOS0") else 0.0
 
-        # Record completed connection in bounded 2-second window (connection count, NOT packet count)
         self.flow_window.append((now, dst_ip, service, is_serror, is_rerror))
 
         same_host = [rec for rec in self.flow_window if rec[1] == dst_ip]
@@ -222,7 +280,6 @@ class FlowAggregator:
         srv_rerror_rate = sum(r[4] for r in same_srv) / srv_count if srv_count else is_rerror
         srv_diff_host_rate = (sum(1 for r in same_srv if r[1] != dst_ip) / srv_count) if srv_count else 0.0
 
-        # Record completed connection in bounded per-destination-host history (last 100 connections)
         if dst_ip in self.dst_host_history:
             host_hist = self.dst_host_history[dst_ip]
             self.dst_host_history.move_to_end(dst_ip)
@@ -257,14 +314,12 @@ class FlowAggregator:
         )
 
         return {
-            # Metadata (not fed to ML vector)
             "src_ip": src_ip,
             "dst_ip": dst_ip,
             "src_port": src_port,
             "dst_port": dst_port,
             "packet_count": flow["packet_count"],
             "close_reason": reason,
-            # 28 observable flow-native features (1-to-1 match with FLOW_OBSERVABLE_FEATURES)
             "duration": duration,
             "protocol_type": protocol,
             "service": service,
@@ -295,11 +350,67 @@ class FlowAggregator:
             "dst_host_srv_rerror_rate": round(dst_host_srv_rerror_rate, 4),
         }
 
+    def _check_syn_pileup(self, dst_ip: str, now: float) -> Optional[Dict[str, Any]]:
+        """Detects unanswered SYN pileups to a destination host BEFORE idle timeouts expire."""
+        last_ts = self._last_syn_alert.get(dst_ip)
+        if last_ts is not None and (now - last_ts) < self.syn_alert_cooldown:
+            return None
+
+        unanswered = [
+            f for f in self.active_flows.values()
+            if f["init_dst_ip"] == dst_ip and _is_unanswered_syn(f)
+        ]
+        if len(unanswered) < self.syn_flood_threshold:
+            return None
+
+        self._last_syn_alert[dst_ip] = now
+        sample = unanswered[-1]
+        syn_count = len(unanswered)
+        dst_port = sample["init_dst_port"]
+        service = SERVICE_MAP.get(dst_port, "private" if dst_port > 1024 else "other")
+        return {
+            "src_ip": sample["init_src_ip"],
+            "dst_ip": dst_ip,
+            "src_port": sample["init_src_port"],
+            "dst_port": dst_port,
+            "packet_count": sum(f["packet_count"] for f in unanswered),
+            "close_reason": "syn_flood_pileup",
+            "duration": 0.0,
+            "protocol_type": "tcp",
+            "service": service,
+            "flag": "S0",
+            "src_bytes": 0,
+            "dst_bytes": 0,
+            "land": 0,
+            "wrong_fragment": 0,
+            "urgent": 0,
+            "count": syn_count,
+            "srv_count": syn_count,
+            "serror_rate": 1.0,
+            "srv_serror_rate": 1.0,
+            "rerror_rate": 0.0,
+            "srv_rerror_rate": 0.0,
+            "same_srv_rate": 1.0,
+            "diff_srv_rate": 0.0,
+            "srv_diff_host_rate": 0.0,
+            "dst_host_count": min(255, syn_count),
+            "dst_host_srv_count": min(255, syn_count),
+            "dst_host_same_srv_rate": 1.0,
+            "dst_host_diff_srv_rate": 0.0,
+            "dst_host_same_src_port_rate": 0.0,
+            "dst_host_srv_diff_host_rate": 0.0,
+            "dst_host_serror_rate": 1.0,
+            "dst_host_srv_serror_rate": 1.0,
+            "dst_host_rerror_rate": 0.0,
+            "dst_host_srv_rerror_rate": 0.0,
+        }
+
     def process_header(self, hdr: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """Updates flow state from one packet header.
 
-        Returns a completed flow feature dict ONLY when the connection closes (FIN/FIN, RST)
-        or reaches active_timeout; otherwise returns None (no per-packet prediction!).
+        Returns a completed flow dict when the connection closes (FIN/FIN, RST) or hits
+        active_timeout; returns None while open or when ignoring trailing packets of closed flows.
+        Evicted flows and SYN-pileup alerts are queued in `_pending_emitted` (`pop_pending_flows()`).
         """
         src_ip = hdr["src_ip"]
         dst_ip = hdr["dst_ip"]
@@ -310,24 +421,39 @@ class FlowAggregator:
             self.packets_ignored += 1
             return None
 
-        self.packets_seen += 1
         now = float(hdr.get("timestamp", time.time()))
         protocol = hdr["protocol"]
         tcp_flags = hdr.get("tcp_flags", "")
         pkt_len = int(hdr.get("pkt_len", 0))
 
+        self._prune_recently_closed(now)
         key = _canonical_key(src_ip, src_port, dst_ip, dst_port, protocol)
+        is_fresh_syn = (protocol == "tcp" and "S" in tcp_flags and "A" not in tcp_flags)
+
+        # Ignore trailing ACKs / retransmits / late FINs on recently closed connections!
+        if key not in self.active_flows and key in self.recently_closed:
+            closed_ts = self.recently_closed[key]
+            if (now - closed_ts) < self.closed_cooldown and not is_fresh_syn:
+                self.ghost_packets_ignored += 1
+                self.packets_ignored += 1
+                return None
+            # Fresh SYN (or expired cooldown) clears the tombstone
+            self.recently_closed.pop(key, None)
+
+        self.packets_seen += 1
+
         if key in self.active_flows:
             flow = self.active_flows[key]
             self.active_flows.move_to_end(key)
             is_initiator = (src_ip == flow["init_src_ip"] and src_port == flow["init_src_port"])
             flow["last_seen"] = max(flow["last_seen"], now)
         else:
-            # Enforce bounded active flow table (evict oldest if at capacity)
+            # Never silently drop evicted flows during heavy floods — queue them for classification!
             if len(self.active_flows) >= self.max_active_flows:
-                _, evicted = self.active_flows.popitem(last=False)
-                # Finalize evicted flow silently so it doesn't stall packet ingestion
-                self._finalize_flow(evicted, now, "evicted")
+                evicted_key, evicted = self.active_flows.popitem(last=False)
+                self.flows_evicted += 1
+                self._record_closed(evicted_key, now)
+                self._pending_emitted.append(self._finalize_flow(evicted, now, "evicted"))
             is_initiator = True
             flow = {
                 "init_src_ip": src_ip,
@@ -374,7 +500,12 @@ class FlowAggregator:
             else:
                 flow["rst_by_responder"] = True
 
-        # Emit ONLY when connection closes cleanly, resets, or hits active timeout
+        # Early SYN-pileup detection (before even syn_timeout expires)
+        if is_fresh_syn and _is_unanswered_syn(flow):
+            syn_alert = self._check_syn_pileup(dst_ip, now)
+            if syn_alert is not None:
+                self._pending_emitted.append(syn_alert)
+
         close_reason = None
         if protocol == "tcp":
             if "R" in tcp_flags:
@@ -386,18 +517,24 @@ class FlowAggregator:
 
         if close_reason is not None:
             completed = self.active_flows.pop(key)
+            if close_reason in ("fin_complete", "rst"):
+                self._record_closed(key, now)
             return self._finalize_flow(completed, now, close_reason)
 
         return None
 
     def flush_expired(self, now: Optional[float] = None) -> List[Dict[str, Any]]:
-        """Emits all active connections that have exceeded idle_timeout or active_timeout."""
+        """Emits queued evictions/SYN-flood alerts plus idle, unanswered-SYN, and active timed-out flows."""
         ts = now if now is not None else time.time()
-        emitted: List[Dict[str, Any]] = []
+        self._prune_recently_closed(ts)
+        emitted: List[Dict[str, Any]] = self.pop_pending_flows()
         expired_keys: List[Tuple[Tuple, str]] = []
 
         for key, flow in self.active_flows.items():
-            if (ts - flow["last_seen"]) >= self.idle_timeout:
+            idle_age = ts - flow["last_seen"]
+            if _is_unanswered_syn(flow) and idle_age >= self.syn_timeout:
+                expired_keys.append((key, "syn_timeout"))
+            elif idle_age >= self.idle_timeout:
                 expired_keys.append((key, "idle_timeout"))
             elif (ts - flow["start_time"]) >= self.active_timeout:
                 expired_keys.append((key, "active_timeout"))
@@ -409,9 +546,9 @@ class FlowAggregator:
         return emitted
 
     def flush_all(self, now: Optional[float] = None) -> List[Dict[str, Any]]:
-        """Emits every remaining active flow (used on shutdown or end of PCAP)."""
+        """Emits every queued eviction and remaining active flow."""
         ts = now if now is not None else time.time()
-        emitted: List[Dict[str, Any]] = []
+        emitted: List[Dict[str, Any]] = self.pop_pending_flows()
         while self.active_flows:
             _, flow = self.active_flows.popitem(last=False)
             emitted.append(self._finalize_flow(flow, ts, "shutdown_flush"))
@@ -433,6 +570,7 @@ class FlowAggregator:
                 res = self.process_header(hdr)
                 if res is not None:
                     completed.append(res)
+                completed.extend(self.pop_pending_flows())
                 if self.packets_seen % 500 == 0:
                     completed.extend(self.flush_expired(now=last_ts))
         completed.extend(self.flush_all(now=last_ts))

@@ -8,10 +8,7 @@
   "total_test_samples": 22544,
   "num_encoded_features": 109,
   "selected_classifier": "xgboost_weighted",
-  "rare_class_thresholds": {
-    "r2l": 0.05,
-    "u2r": 0.02
-  },
+  "rare_class_thresholds": {},
   "classifier": {
     "model_name": "xgboost_weighted",
     "accuracy": 0.7914744499645139,
@@ -530,7 +527,9 @@
     "tp": 10283,
     "zero_day_flags_total": 2276,
     "zero_day_true_attacks": 1740,
-    "confidence_threshold": 0.65
+    "confidence_threshold": 0.65,
+    "normal_false_u2r": 3,
+    "normal_false_r2l": 2
   },
   "leave_one_family_out": [
     {

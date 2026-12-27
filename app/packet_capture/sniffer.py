@@ -161,6 +161,8 @@ class LivePacketSniffer:
                 completed = self.aggregator.process_header(hdr)
                 if completed is not None:
                     pending_flows.append(completed)
+                # Immediately collect any evicted flows or SYN-pileup alerts (never drop!)
+                pending_flows.extend(self.aggregator.pop_pending_flows())
             except queue.Empty:
                 pass
 
@@ -192,6 +194,8 @@ class LivePacketSniffer:
             "packets_enqueued": self.packets_enqueued,
             "packets_dropped": self.packets_dropped,
             "packets_ignored": self.aggregator.packets_ignored,
+            "ghost_packets_ignored": self.aggregator.ghost_packets_ignored,
+            "flows_evicted": self.aggregator.flows_evicted,
             "queue_depth": self._pkt_queue.qsize(),
             "active_flows": len(self.aggregator.active_flows),
             "flows_completed": self.aggregator.flows_completed,

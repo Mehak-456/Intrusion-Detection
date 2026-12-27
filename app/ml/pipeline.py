@@ -22,7 +22,12 @@ def hybrid_decide(
     class_probabilities: Optional[Dict[str, float]] = None,
     class_thresholds: Optional[Dict[str, float]] = None,
 ) -> Tuple[str, bool, str]:
-    """Combines supervised classifier prediction with Autoencoder anomaly verdict."""
+    """Combines supervised classifier prediction with Autoencoder anomaly verdict.
+
+    Rare-class threshold overrides are only applied if explicitly configured with a
+    meaningful threshold (caller opt-in). Low cut-offs like 0.02 are intentionally NOT
+    enabled by default for live traffic because they misclassify normal HTTPS/HTTP as U2R/R2L.
+    """
     if class_probabilities and class_thresholds:
         for rare_cls in ("u2r", "r2l"):
             thresh = class_thresholds.get(rare_cls)

@@ -23,6 +23,8 @@ class CaptureStatusResponse(BaseModel):
     packets_enqueued: int = 0
     packets_dropped: int = 0
     packets_ignored: int = 0
+    ghost_packets_ignored: int = 0
+    flows_evicted: int = 0
     queue_depth: int = 0
     active_flows: int = 0
     flows_completed: int = 0

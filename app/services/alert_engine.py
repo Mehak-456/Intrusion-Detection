@@ -98,8 +98,9 @@ def _build_records(raw_flow: Dict[str, Any], inference_result: Dict[str, Any]):
     )
 
     alert_record = None
-    is_normal = inference_result["final_classification"].lower() == "normal"
-    if inference_result["is_threat"] and not is_normal:
+    cls_low = inference_result["final_classification"].lower()
+    is_non_alert = cls_low in ("normal", "unusual traffic")
+    if inference_result["is_threat"] and not is_non_alert:
         alert_record = Alert(
             attack_type=inference_result["final_classification"],
             risk_score=inference_result["risk_score"],

@@ -29,6 +29,7 @@ RECOMMENDATIONS = {
     "r2l": "Enforce strong multi-factor authentication; block IP; inspect system auth logs for brute-force attempts.",
     "u2r": "HIGH PRIORITY: Isolate targeted host immediately; check root privilege escalation logs and unauthorized shell creation.",
     "zero-day anomaly": "ANOMALY DETECTED: Unknown traffic pattern flagged by Autoencoder. Quarantine flow and inspect packet payload.",
+    "unusual traffic": "Informational only: Autoencoder flagged unusual traffic pattern, but no alert is raised until live false-alarm rate drops.",
     "normal": "No security action required. Traffic consistent with normal network baseline.",
 }
 
@@ -48,9 +49,12 @@ def calculate_risk_score(
     """
     cls_lower = classification.lower()
     is_normal = (cls_lower == "normal")
+    is_unusual = (cls_lower == "unusual traffic")
 
     if is_normal:
         base_score, conf_cap, ae_cap, port_scale, payload_bonus = 5.0, 0.0, 0.0, 0.0, 0.0
+    elif is_unusual:
+        base_score, conf_cap, ae_cap, port_scale, payload_bonus = 15.0, 0.0, 10.0, 0.0, 0.0
     elif "probe" in cls_lower:
         base_score, conf_cap, ae_cap, port_scale, payload_bonus = 32.0, 8.0, 10.0, 0.8, 2.0
     elif "dos" in cls_lower:
@@ -79,14 +83,16 @@ def calculate_risk_score(
     port_weight = float(raw_port_weight) * port_scale
 
     # Payload Size Weight (attacks only)
-    payload_weight = payload_bonus if (not is_normal and src_bytes > 10000) else 0.0
+    payload_weight = payload_bonus if (not is_normal and not is_unusual and src_bytes > 10000) else 0.0
 
     # Total Score Calculation (spread across Low / Medium / High without saturating at 100)
     total_score = min(100.0, base_score + confidence_weight + ae_weight + port_weight + payload_weight)
     total_score = round(max(0.0, total_score), 1)
 
-    # Determine Severity Category
-    if total_score >= 70.0:
+    # Determine Severity Category (AE-only unusual traffic stays Low informational)
+    if is_unusual:
+        severity = "Low"
+    elif total_score >= 70.0:
         severity = "High"
     elif total_score >= 31.0:
         severity = "Medium"

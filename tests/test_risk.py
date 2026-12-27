@@ -47,6 +47,19 @@ def test_dos_attack_risk():
     assert res["risk_score"] > 50.0
 
 
+def test_unusual_traffic_stays_low_no_alert():
+    res = calculate_risk_score(
+        classification="Unusual Traffic",
+        rf_confidence=0.99,
+        ae_mse=0.50,
+        ae_threshold=0.05,
+        dst_port=443,
+        src_bytes=500000,
+    )
+    assert res["severity"] == "Low"
+    assert res["risk_score"] < 31.0
+
+
 def test_zero_day_anomaly_risk():
     res = calculate_risk_score(
         classification="Zero-Day Anomaly",

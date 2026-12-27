@@ -682,7 +682,15 @@ class FlowAggregator:
         completed: List[Dict[str, Any]] = []
         last_ts = 0.0
         with PcapReader(pcap_path) as reader:
-            for pkt in reader:
+            while True:
+                try:
+                    pkt = reader.read_packet()
+                except EOFError:
+                    break
+                except Exception:
+                    break
+                if pkt is None:
+                    break
                 hdr = parse_scapy_packet_header(pkt)
                 if hdr is None:
                     continue

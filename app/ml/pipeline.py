@@ -21,8 +21,14 @@ def hybrid_decide(
     confidence_threshold: float = 0.65,
     class_probabilities: Optional[Dict[str, float]] = None,
     class_thresholds: Optional[Dict[str, float]] = None,
+    ae_raises_alert: bool = False,
 ) -> Tuple[str, bool, str]:
     """Combines supervised classifier prediction with Autoencoder anomaly verdict.
+
+    Until Autoencoder false alarms drop on real live traffic, `ae_raises_alert` defaults
+    to False: when the classifier predicts `normal` and the Autoencoder flags an anomaly,
+    the result is labeled `"Unusual Traffic"` with `is_threat=False` (shown for analyst
+    visibility without raising an Alert).
 
     Rare-class threshold overrides are only applied if explicitly configured with a
     meaningful threshold (caller opt-in). Low cut-offs like 0.02 are intentionally NOT
@@ -38,13 +44,17 @@ def hybrid_decide(
 
     if label_lower == "normal":
         if ae_is_anomaly:
-            return "Zero-Day Anomaly", True, "Zero-Day Threat"
+            if ae_raises_alert:
+                return "Zero-Day Anomaly", True, "Zero-Day Threat"
+            return "Unusual Traffic", False, "Unusual Traffic (AE Only)"
         return "normal", False, "Normal Traffic"
 
     if rf_confidence >= confidence_threshold:
         return rf_label.upper(), True, f"Signature Attack ({rf_label.upper()})"
     if ae_is_anomaly:
-        return "Zero-Day Anomaly", True, "Zero-Day Threat"
+        if ae_raises_alert:
+            return "Zero-Day Anomaly", True, "Zero-Day Threat"
+        return "Unusual Traffic", False, "Unusual Traffic (AE Only)"
     return rf_label.upper(), True, f"Low Confidence Attack ({rf_label.upper()})"
 
 
@@ -135,6 +145,8 @@ class HybridInferencePipeline:
                 "classifier_name": self.rf_model.model_name,
                 "autoencoder_mse": round(ae_mse, 6),
                 "autoencoder_threshold": round(ae_thresh, 6),
+                "ae_is_anomaly": ae_is_anomaly,
+                "is_unusual_traffic": bool(final_classification == "Unusual Traffic"),
                 "is_zero_day": bool(final_classification == "Zero-Day Anomaly"),
                 "risk_score": risk_result["risk_score"],
                 "severity": risk_result["severity"],

@@ -96,13 +96,16 @@ def test_hybrid_decision_all_branches():
     """Verify every branch of the hybrid classifier + autoencoder decision function."""
     # Normal + not anomaly -> Normal
     assert hybrid_decide("normal", 0.98, False) == ("normal", False, "Normal Traffic")
-    # Normal + anomaly -> Zero-Day Anomaly
-    assert hybrid_decide("normal", 0.90, True) == ("Zero-Day Anomaly", True, "Zero-Day Threat")
+    # Default: Normal + AE anomaly -> "Unusual Traffic" (NO alert raised until false alarms drop!)
+    assert hybrid_decide("normal", 0.90, True) == ("Unusual Traffic", False, "Unusual Traffic (AE Only)")
+    # Opt-in: Normal + AE anomaly with ae_raises_alert=True -> Zero-Day Anomaly
+    assert hybrid_decide("normal", 0.90, True, ae_raises_alert=True) == ("Zero-Day Anomaly", True, "Zero-Day Threat")
     # High-confidence attack -> Signature Attack
     assert hybrid_decide("dos", 0.92, False) == ("DOS", True, "Signature Attack (DOS)")
     assert hybrid_decide("probe", 0.65, True) == ("PROBE", True, "Signature Attack (PROBE)")
-    # Low-confidence attack + anomaly -> Zero-Day Anomaly
-    assert hybrid_decide("r2l", 0.45, True) == ("Zero-Day Anomaly", True, "Zero-Day Threat")
+    # Low-confidence attack + AE anomaly (default vs opt-in)
+    assert hybrid_decide("r2l", 0.45, True) == ("Unusual Traffic", False, "Unusual Traffic (AE Only)")
+    assert hybrid_decide("r2l", 0.45, True, ae_raises_alert=True) == ("Zero-Day Anomaly", True, "Zero-Day Threat")
     # Low-confidence attack + no anomaly -> Low Confidence Attack
     assert hybrid_decide("u2r", 0.45, False) == ("U2R", True, "Low Confidence Attack (U2R)")
 

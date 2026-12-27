@@ -19,8 +19,11 @@
 
 **Real-Time Network Intrusion Detection System (RNIDS)** is an end-to-end **real-time prototype** combining machine learning and deep learning to monitor network flows, classify signature attacks (DoS, Probe, R2L, U2R), and flag unknown anomalies in real time.
 
+> [!WARNING]
+> **Do not claim 99% live accuracy on a resume:** The offline CICIDS2017 CSV holdout scores below reflect clean lab-dataset splits, **not** verified real-world live accuracy. Until `training/compare_pcap_vs_csv.py` confirms live `FlowAggregator` parity against original `CICFlowMeter` PCAPs and false alarms drop on real traffic, Autoencoder-only findings are shown as **`"Unusual Traffic"`** (informational, **no alert raised**). Keep this work on the `cicids2017-experimental` branch; use commit `5355f54` for the current demo.
+
 > [!NOTE]
-> **Real CICIDS2017 Live Model (`cicids2017_live_21`):** The live supervised classifier (`xgboost_cicids2017`) and Deep Autoencoder are trained on all **8 official CICIDS2017 ISCX CSV files** (`807,646` sampled/attack flows: `250,000` real `BENIGN` + all `557,646` real attack flows) using the **21 exact flow features** computed identically by `FlowAggregator`. **Zero synthetic/made-up normal rows** are used for Autoencoder training or calibration. The cloud demo on Render still runs synthetic traffic generation (`SIMULATION_MODE=true`), clearly labeled as simulated.
+> **Real CICIDS2017 Live Model (`cicids2017_live_21`):** The supervised classifier (`xgboost_cicids2017`) and Deep Autoencoder on this branch are trained on all **8 official CICIDS2017 ISCX CSV files** (`807,646` sampled/attack flows: `250,000` real `BENIGN` + all `557,646` real attack flows) using the **21 exact flow features** computed by `FlowAggregator`. **Zero synthetic/made-up normal rows** are used for Autoencoder training or calibration.
 
 Built as a final-year **B.Tech (Artificial Intelligence & Machine Learning)** capstone project, RNIDS combines an **XGBoost Classifier (`xgboost_cicids2017`)** for known attack signature matching with a **Deep Autoencoder Neural Network** for zero-day reconstruction error anomaly detection. 
 
@@ -162,6 +165,19 @@ To calibrate the Autoencoder on your own real recorded normal network traffic:
 ```bash
 python training/calibrate_normal_traffic.py --pcap path/to/your_normal_browsing.pcap
 ```
+
+### Original PCAP vs Official `CICFlowMeter` CSV Audit (`training/compare_pcap_vs_csv.py`)
+
+Tested on a genuine **15.1 MB prefix** of the original `Monday-WorkingHours.pcap` (`24,582` real packets, `1,492` flows) matched strictly by canonical 5-tuple + exact packet count + duration (`<=5%` or `50µs`) against the official `Monday_traffic_labels.parquet` (`529,918` rows):
+
+- **Matched TCP flows (`n = 25`):** `Flow Duration`, `Total Fwd/Bwd Packets`, `Total Length of Fwd`, `Fwd Min/Max`, `Bwd Min`, and `Flow IAT Mean` are **100.0% exact (`0.00%` median error)**. `Total Length of Bwd` is `76.0%` exact (`100.0%` within 5%); `Bwd Max` is `80.0%` exact.
+- **Matched UDP flows (`n = 1,181`):** Packet counts are **100.0% exact**; byte lengths are **`98.8–99.3%` exact**; duration/IAT are **`97.3–97.5%` exact**.
+- **Two confirmed `CICFlowMeter` quirks that hurt generalization:**
+  1. **`Average Packet Size` bug:** `1.1%` exact on UDP (`13.75%` median relative error) because `CICFlowMeter` double-counts the first packet's payload length in that average (e.g., NTP `51.00` vs true `48.00`).
+  2. **6-byte Ethernet padding + LAN RTT shortcut on `PortScan`:** Real `Friday-PortScan` CSVs (`158,930` rows) have `Bwd Packet Length Min = Max = 6.0` (6-byte Ethernet trailer padding on 60-byte `RST+ACK` replies) and median `Flow Duration = 47 µs`, which became XGBoost's #1 feature (`25.15%` importance). In our replay tests:
+     - `S → RA` at `47 µs` with `6B` padding: **`PROBE` (`100.0%`)**
+     - `SYN flood pileup`: **`DOS` (`98.9%`)**
+     - `S → RA` at `1 ms` (WAN RTT) on ports `20–59`: **missed (`normal`)** — clear evidence of lab-capture overfitting; do **not** claim 99% live accuracy.
 
 ### Inference Throughput Benchmark (CPU, 96 Completed Flows)
 

@@ -1,0 +1,439 @@
+"""
+Shared Connection-Level Flow Aggregator for RNIDS.
+Used identically by BOTH live Scapy capture (`sniffer.py`) and offline PCAP extraction
+(`extract_from_pcap` for training/evaluation), ensuring zero train/live feature mismatch.
+
+Key Design Decisions:
+- Judges CONNECTIONS (completed/expired flows), NOT individual packets or half-open handshakes.
+- Counts COMPLETED connections (not raw packets) in the rolling 2-second FLOW_WINDOW and
+  100-connection per-destination-host window.
+- Outputs ONLY the 28 observable flow-native features (no always-zero `logged_in`, `hot`,
+  `root_shell`, etc.).
+- Ignores the application's own traffic (configurable loopback/API/dashboard ports).
+- Strictly bounded memory via OrderedDict caps and rolling deques.
+"""
+
+import time
+from collections import deque, OrderedDict
+from typing import Dict, Any, Tuple, List, Optional, Set
+
+DEFAULT_IGNORE_PORTS: Set[int] = {8000, 5173}
+LOOPBACK_IPS: Set[str] = {"127.0.0.1", "::1"}
+
+SERVICE_MAP = {
+    20: "ftp_data",
+    21: "ftp",
+    22: "ssh",
+    23: "telnet",
+    25: "smtp",
+    53: "domain_u",
+    79: "finger",
+    80: "http",
+    110: "pop_3",
+    113: "auth",
+    143: "imap4",
+    443: "http_443",
+    8080: "http",
+}
+
+
+def should_ignore_packet(
+    src_ip: str,
+    dst_ip: str,
+    src_port: int,
+    dst_port: int,
+    ignore_ports: Optional[Set[int]] = None,
+) -> bool:
+    """Returns True if the packet belongs to the RNIDS app's own API/dashboard traffic."""
+    ports = ignore_ports if ignore_ports is not None else DEFAULT_IGNORE_PORTS
+    if src_ip in LOOPBACK_IPS and dst_ip in LOOPBACK_IPS:
+        if src_port in ports or dst_port in ports:
+            return True
+    return False
+
+
+def parse_scapy_packet_header(packet) -> Optional[Dict[str, Any]]:
+    """Lightweight header extraction (safe & fast inside Scapy capture callback)."""
+    if not hasattr(packet, "haslayer"):
+        return None
+    if not packet.haslayer("IP"):
+        return None
+
+    ip_layer = packet["IP"]
+    src_ip = str(ip_layer.src)
+    dst_ip = str(ip_layer.dst)
+    wrong_fragment = 1 if (getattr(ip_layer, "frag", 0) or 0) > 0 else 0
+    pkt_len = len(packet) if hasattr(packet, "__len__") else 0
+
+    src_port = 0
+    dst_port = 0
+    protocol = "other"
+    tcp_flags = ""
+    urgent = 0
+
+    if packet.haslayer("TCP"):
+        protocol = "tcp"
+        tcp_layer = packet["TCP"]
+        src_port = int(tcp_layer.sport)
+        dst_port = int(tcp_layer.dport)
+        tcp_flags = str(tcp_layer.flags)
+        if "U" in tcp_flags or (getattr(tcp_layer, "urgptr", 0) or 0) > 0:
+            urgent = 1
+    elif packet.haslayer("UDP"):
+        protocol = "udp"
+        udp_layer = packet["UDP"]
+        src_port = int(udp_layer.sport)
+        dst_port = int(udp_layer.dport)
+    elif packet.haslayer("ICMP"):
+        protocol = "icmp"
+
+    pkt_time = float(getattr(packet, "time", None) or time.time())
+    return {
+        "timestamp": pkt_time,
+        "src_ip": src_ip,
+        "dst_ip": dst_ip,
+        "src_port": src_port,
+        "dst_port": dst_port,
+        "protocol": protocol,
+        "tcp_flags": tcp_flags,
+        "pkt_len": pkt_len,
+        "wrong_fragment": wrong_fragment,
+        "urgent": urgent,
+    }
+
+
+def _canonical_key(
+    src_ip: str, src_port: int, dst_ip: str, dst_port: int, protocol: str
+) -> Tuple:
+    fwd = (src_ip, src_port, dst_ip, dst_port, protocol)
+    rev = (dst_ip, dst_port, src_ip, src_port, protocol)
+    return fwd if fwd <= rev else rev
+
+
+def _derive_kdd_flag(flow: Dict[str, Any]) -> str:
+    """Derives NSL-KDD connection flag from observed TCP lifecycle flags."""
+    if flow["protocol"] != "tcp":
+        return "SF"
+    flags = flow["flags_seen"]
+    has_syn = "S" in flags
+    has_ack = "A" in flags
+    has_fin = "F" in flags
+    has_rst = "R" in flags
+
+    if has_rst:
+        if flow["rst_by_initiator"] and not has_syn:
+            return "RSTO"
+        if flow["rst_by_responder"] and has_syn and not has_ack:
+            return "REJ"
+        if flow["rst_by_responder"]:
+            return "RSTR"
+        return "RSTOS0"
+    if has_syn and has_ack and has_fin:
+        return "SF"
+    if has_fin and flow["fin_from_init"] and flow["fin_from_resp"]:
+        return "SF"
+    if has_syn and has_ack:
+        return "SF" if (flow["src_bytes"] > 0 and flow["dst_bytes"] > 0) else "S1"
+    if has_syn and not has_ack:
+        return "S0"
+    if has_fin:
+        return "S2" if flow["fin_from_init"] else "S3"
+    return "OTH"
+
+
+class FlowAggregator:
+    """Groups packets into bidirectional connections and emits features only when a connection ends or times out."""
+
+    def __init__(
+        self,
+        idle_timeout: float = 15.0,
+        active_timeout: float = 60.0,
+        window_seconds: float = 2.0,
+        max_active_flows: int = 10000,
+        max_flow_window: int = 10000,
+        max_dst_hosts: int = 2000,
+        dst_host_history_len: int = 100,
+        ignore_ports: Optional[Set[int]] = None,
+    ):
+        self.idle_timeout = idle_timeout
+        self.active_timeout = active_timeout
+        self.window_seconds = window_seconds
+        self.max_active_flows = max_active_flows
+        self.max_dst_hosts = max_dst_hosts
+        self.dst_host_history_len = dst_host_history_len
+        self.ignore_ports: Set[int] = set(ignore_ports) if ignore_ports is not None else set(DEFAULT_IGNORE_PORTS)
+
+        self.active_flows: "OrderedDict[Tuple, Dict[str, Any]]" = OrderedDict()
+        # Rolling 2-second window of COMPLETED CONNECTIONS: (end_ts, dst_ip, service, is_serror, is_rerror)
+        self.flow_window: deque = deque(maxlen=max_flow_window)
+        # Per-destination-host history of last 100 COMPLETED CONNECTIONS
+        self.dst_host_history: "OrderedDict[str, deque]" = OrderedDict()
+
+        # Counters
+        self.packets_seen: int = 0
+        self.packets_ignored: int = 0
+        self.flows_completed: int = 0
+
+    def reset(self) -> None:
+        self.active_flows.clear()
+        self.flow_window.clear()
+        self.dst_host_history.clear()
+        self.packets_seen = 0
+        self.packets_ignored = 0
+        self.flows_completed = 0
+
+    def _prune_flow_window(self, now: float) -> None:
+        cutoff = now - self.window_seconds
+        while self.flow_window and self.flow_window[0][0] < cutoff:
+            self.flow_window.popleft()
+
+    def _finalize_flow(self, flow: Dict[str, Any], now: float, reason: str) -> Dict[str, Any]:
+        """Computes the 28 observable connection-level features for a completed/expired flow."""
+        self.flows_completed += 1
+        self._prune_flow_window(now)
+
+        src_ip = flow["init_src_ip"]
+        dst_ip = flow["init_dst_ip"]
+        src_port = flow["init_src_port"]
+        dst_port = flow["init_dst_port"]
+        protocol = flow["protocol"]
+        service = SERVICE_MAP.get(dst_port) or SERVICE_MAP.get(src_port) or (
+            "private" if dst_port > 1024 else "other"
+        )
+        flag = _derive_kdd_flag(flow)
+        duration = max(0.0, round(flow["last_seen"] - flow["start_time"], 4))
+        is_serror = 1.0 if flag in ("S0", "S1", "S2", "S3") else 0.0
+        is_rerror = 1.0 if flag in ("REJ", "RSTO", "RSTR", "RSTOS0") else 0.0
+
+        # Record completed connection in bounded 2-second window (connection count, NOT packet count)
+        self.flow_window.append((now, dst_ip, service, is_serror, is_rerror))
+
+        same_host = [rec for rec in self.flow_window if rec[1] == dst_ip]
+        same_srv = [rec for rec in self.flow_window if rec[2] == service]
+        count = len(same_host)
+        srv_count = len(same_srv)
+
+        serror_rate = sum(r[3] for r in same_host) / count if count else is_serror
+        rerror_rate = sum(r[4] for r in same_host) / count if count else is_rerror
+        same_srv_rate = (sum(1 for r in same_host if r[2] == service) / count) if count else 1.0
+        diff_srv_rate = 1.0 - same_srv_rate
+
+        srv_serror_rate = sum(r[3] for r in same_srv) / srv_count if srv_count else is_serror
+        srv_rerror_rate = sum(r[4] for r in same_srv) / srv_count if srv_count else is_rerror
+        srv_diff_host_rate = (sum(1 for r in same_srv if r[1] != dst_ip) / srv_count) if srv_count else 0.0
+
+        # Record completed connection in bounded per-destination-host history (last 100 connections)
+        if dst_ip in self.dst_host_history:
+            host_hist = self.dst_host_history[dst_ip]
+            self.dst_host_history.move_to_end(dst_ip)
+        else:
+            if len(self.dst_host_history) >= self.max_dst_hosts:
+                self.dst_host_history.popitem(last=False)
+            host_hist = deque(maxlen=self.dst_host_history_len)
+            self.dst_host_history[dst_ip] = host_hist
+
+        host_hist.append((service, src_port, is_serror, is_rerror, src_ip))
+
+        dst_host_count = len(host_hist)
+        dst_host_same_srv = [h for h in host_hist if h[0] == service]
+        dst_host_srv_count = len(dst_host_same_srv)
+
+        dst_host_same_srv_rate = dst_host_srv_count / dst_host_count if dst_host_count else 1.0
+        dst_host_diff_srv_rate = 1.0 - dst_host_same_srv_rate
+        dst_host_same_src_port_rate = (
+            sum(1 for h in host_hist if h[1] == src_port) / dst_host_count if dst_host_count else 0.0
+        )
+        dst_host_srv_diff_host_rate = (
+            len({h[4] for h in dst_host_same_srv if h[4] != src_ip}) / dst_host_srv_count
+            if dst_host_srv_count else 0.0
+        )
+        dst_host_serror_rate = sum(h[2] for h in host_hist) / dst_host_count if dst_host_count else 0.0
+        dst_host_srv_serror_rate = (
+            sum(h[2] for h in dst_host_same_srv) / dst_host_srv_count if dst_host_srv_count else 0.0
+        )
+        dst_host_rerror_rate = sum(h[3] for h in host_hist) / dst_host_count if dst_host_count else 0.0
+        dst_host_srv_rerror_rate = (
+            sum(h[3] for h in dst_host_same_srv) / dst_host_srv_count if dst_host_srv_count else 0.0
+        )
+
+        return {
+            # Metadata (not fed to ML vector)
+            "src_ip": src_ip,
+            "dst_ip": dst_ip,
+            "src_port": src_port,
+            "dst_port": dst_port,
+            "packet_count": flow["packet_count"],
+            "close_reason": reason,
+            # 28 observable flow-native features (1-to-1 match with FLOW_OBSERVABLE_FEATURES)
+            "duration": duration,
+            "protocol_type": protocol,
+            "service": service,
+            "flag": flag,
+            "src_bytes": int(flow["src_bytes"]),
+            "dst_bytes": int(flow["dst_bytes"]),
+            "land": 1 if (src_ip == dst_ip and src_port == dst_port and src_port > 0) else 0,
+            "wrong_fragment": int(flow["wrong_fragment"]),
+            "urgent": int(flow["urgent"]),
+            "count": int(count),
+            "srv_count": int(srv_count),
+            "serror_rate": round(serror_rate, 4),
+            "srv_serror_rate": round(srv_serror_rate, 4),
+            "rerror_rate": round(rerror_rate, 4),
+            "srv_rerror_rate": round(srv_rerror_rate, 4),
+            "same_srv_rate": round(same_srv_rate, 4),
+            "diff_srv_rate": round(diff_srv_rate, 4),
+            "srv_diff_host_rate": round(srv_diff_host_rate, 4),
+            "dst_host_count": int(dst_host_count),
+            "dst_host_srv_count": int(dst_host_srv_count),
+            "dst_host_same_srv_rate": round(dst_host_same_srv_rate, 4),
+            "dst_host_diff_srv_rate": round(dst_host_diff_srv_rate, 4),
+            "dst_host_same_src_port_rate": round(dst_host_same_src_port_rate, 4),
+            "dst_host_srv_diff_host_rate": round(dst_host_srv_diff_host_rate, 4),
+            "dst_host_serror_rate": round(dst_host_serror_rate, 4),
+            "dst_host_srv_serror_rate": round(dst_host_srv_serror_rate, 4),
+            "dst_host_rerror_rate": round(dst_host_rerror_rate, 4),
+            "dst_host_srv_rerror_rate": round(dst_host_srv_rerror_rate, 4),
+        }
+
+    def process_header(self, hdr: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Updates flow state from one packet header.
+
+        Returns a completed flow feature dict ONLY when the connection closes (FIN/FIN, RST)
+        or reaches active_timeout; otherwise returns None (no per-packet prediction!).
+        """
+        src_ip = hdr["src_ip"]
+        dst_ip = hdr["dst_ip"]
+        src_port = int(hdr["src_port"])
+        dst_port = int(hdr["dst_port"])
+
+        if should_ignore_packet(src_ip, dst_ip, src_port, dst_port, self.ignore_ports):
+            self.packets_ignored += 1
+            return None
+
+        self.packets_seen += 1
+        now = float(hdr.get("timestamp", time.time()))
+        protocol = hdr["protocol"]
+        tcp_flags = hdr.get("tcp_flags", "")
+        pkt_len = int(hdr.get("pkt_len", 0))
+
+        key = _canonical_key(src_ip, src_port, dst_ip, dst_port, protocol)
+        if key in self.active_flows:
+            flow = self.active_flows[key]
+            self.active_flows.move_to_end(key)
+            is_initiator = (src_ip == flow["init_src_ip"] and src_port == flow["init_src_port"])
+            flow["last_seen"] = max(flow["last_seen"], now)
+        else:
+            # Enforce bounded active flow table (evict oldest if at capacity)
+            if len(self.active_flows) >= self.max_active_flows:
+                _, evicted = self.active_flows.popitem(last=False)
+                # Finalize evicted flow silently so it doesn't stall packet ingestion
+                self._finalize_flow(evicted, now, "evicted")
+            is_initiator = True
+            flow = {
+                "init_src_ip": src_ip,
+                "init_src_port": src_port,
+                "init_dst_ip": dst_ip,
+                "init_dst_port": dst_port,
+                "protocol": protocol,
+                "start_time": now,
+                "last_seen": now,
+                "src_bytes": 0,
+                "dst_bytes": 0,
+                "packet_count": 0,
+                "flags_seen": set(),
+                "fin_from_init": False,
+                "fin_from_resp": False,
+                "rst_by_initiator": False,
+                "rst_by_responder": False,
+                "wrong_fragment": 0,
+                "urgent": 0,
+            }
+            self.active_flows[key] = flow
+
+        flow["packet_count"] += 1
+        if is_initiator:
+            flow["src_bytes"] += pkt_len
+        else:
+            flow["dst_bytes"] += pkt_len
+
+        if hdr.get("wrong_fragment"):
+            flow["wrong_fragment"] = 1
+        if hdr.get("urgent"):
+            flow["urgent"] = 1
+
+        for ch in tcp_flags:
+            flow["flags_seen"].add(ch)
+        if "F" in tcp_flags:
+            if is_initiator:
+                flow["fin_from_init"] = True
+            else:
+                flow["fin_from_resp"] = True
+        if "R" in tcp_flags:
+            if is_initiator:
+                flow["rst_by_initiator"] = True
+            else:
+                flow["rst_by_responder"] = True
+
+        # Emit ONLY when connection closes cleanly, resets, or hits active timeout
+        close_reason = None
+        if protocol == "tcp":
+            if "R" in tcp_flags:
+                close_reason = "rst"
+            elif flow["fin_from_init"] and flow["fin_from_resp"]:
+                close_reason = "fin_complete"
+        if close_reason is None and (now - flow["start_time"]) >= self.active_timeout:
+            close_reason = "active_timeout"
+
+        if close_reason is not None:
+            completed = self.active_flows.pop(key)
+            return self._finalize_flow(completed, now, close_reason)
+
+        return None
+
+    def flush_expired(self, now: Optional[float] = None) -> List[Dict[str, Any]]:
+        """Emits all active connections that have exceeded idle_timeout or active_timeout."""
+        ts = now if now is not None else time.time()
+        emitted: List[Dict[str, Any]] = []
+        expired_keys: List[Tuple[Tuple, str]] = []
+
+        for key, flow in self.active_flows.items():
+            if (ts - flow["last_seen"]) >= self.idle_timeout:
+                expired_keys.append((key, "idle_timeout"))
+            elif (ts - flow["start_time"]) >= self.active_timeout:
+                expired_keys.append((key, "active_timeout"))
+
+        for key, reason in expired_keys:
+            flow = self.active_flows.pop(key)
+            emitted.append(self._finalize_flow(flow, ts, reason))
+
+        return emitted
+
+    def flush_all(self, now: Optional[float] = None) -> List[Dict[str, Any]]:
+        """Emits every remaining active flow (used on shutdown or end of PCAP)."""
+        ts = now if now is not None else time.time()
+        emitted: List[Dict[str, Any]] = []
+        while self.active_flows:
+            _, flow = self.active_flows.popitem(last=False)
+            emitted.append(self._finalize_flow(flow, ts, "shutdown_flush"))
+        return emitted
+
+    def extract_from_pcap(self, pcap_path: str) -> List[Dict[str, Any]]:
+        """Offline PCAP flow extraction using the EXACT same logic as live capture."""
+        from scapy.all import PcapReader
+
+        self.reset()
+        completed: List[Dict[str, Any]] = []
+        last_ts = 0.0
+        with PcapReader(pcap_path) as reader:
+            for pkt in reader:
+                hdr = parse_scapy_packet_header(pkt)
+                if hdr is None:
+                    continue
+                last_ts = hdr["timestamp"]
+                res = self.process_header(hdr)
+                if res is not None:
+                    completed.append(res)
+                if self.packets_seen % 500 == 0:
+                    completed.extend(self.flush_expired(now=last_ts))
+        completed.extend(self.flush_all(now=last_ts))
+        return completed

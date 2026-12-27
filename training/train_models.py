@@ -38,7 +38,7 @@ if not os.getenv("SECRET_KEY"):
 from datasets.download_dataset import download_or_generate_dataset
 from app.preprocessing.preprocessor import (
     DataPreprocessor,
-    FEATURE_NAMES,
+    FLOW_OBSERVABLE_FEATURES,
     load_nsl_kdd_dataframe,
 )
 from app.ml.autoencoder import AutoencoderModel
@@ -197,9 +197,9 @@ def run_leave_one_family_out(
         known_train, test_size=0.2, random_state=42, stratify=known_train["macro_label"]
     )
 
-    prep = DataPreprocessor()
-    X_tr, y_tr = prep.fit_transform_df(tr_df[FEATURE_NAMES], tr_df["macro_label"])
-    X_val = prep.transform_df(val_df[FEATURE_NAMES])
+    prep = DataPreprocessor(use_observable_only=True)
+    X_tr, y_tr = prep.fit_transform_df(tr_df[FLOW_OBSERVABLE_FEATURES], tr_df["macro_label"])
+    X_val = prep.transform_df(val_df[FLOW_OBSERVABLE_FEATURES])
     y_val = prep.target_encoder.transform(val_df["macro_label"])
     classes = list(prep.target_encoder.classes_)
     normal_idx = int(prep.target_encoder.transform(["normal"])[0])
@@ -207,7 +207,7 @@ def run_leave_one_family_out(
     held_out_samples = test_df[test_df["macro_label"] == held_out_family].copy()
     if len(held_out_samples) == 0:
         return {"held_out_family": held_out_family, "sample_count": 0, "status": "no_test_samples"}
-    X_unseen = prep.transform_df(held_out_samples[FEATURE_NAMES])
+    X_unseen = prep.transform_df(held_out_samples[FLOW_OBSERVABLE_FEATURES])
 
     clf = RandomForestClassifier(
         n_estimators=150, max_depth=20, class_weight="balanced_subsample", random_state=42, n_jobs=-1
@@ -273,18 +273,19 @@ def run_training_pipeline():
         full_train_df, test_size=0.2, random_state=42, stratify=full_train_df["macro_label"]
     )
 
-    prep = DataPreprocessor()
-    X_train, y_train = prep.fit_transform_df(tr_df[FEATURE_NAMES], tr_df["macro_label"])
-    X_val = prep.transform_df(val_df[FEATURE_NAMES])
+    prep = DataPreprocessor(use_observable_only=True)
+    X_train, y_train = prep.fit_transform_df(tr_df[FLOW_OBSERVABLE_FEATURES], tr_df["macro_label"])
+    X_val = prep.transform_df(val_df[FLOW_OBSERVABLE_FEATURES])
     y_val = prep.target_encoder.transform(val_df["macro_label"])
-    X_test = prep.transform_df(test_df[FEATURE_NAMES])
+    X_test = prep.transform_df(test_df[FLOW_OBSERVABLE_FEATURES])
     y_test = prep.target_encoder.transform(test_df["macro_label"])
     target_names = list(prep.target_encoder.classes_)
     normal_idx = int(prep.target_encoder.transform(["normal"])[0])
     prep.save_artifacts()
 
     print(
-        f"[1/6] Preprocessing Complete (log1p + StandardScaler + OneHotEncoder fit on Train only).\n"
+        f"[1/6] Preprocessing Complete ({prep.schema_name}: 28 live-observable flow features, "
+        f"log1p + StandardScaler + OneHotEncoder fit on Train only).\n"
         f"      Train: {X_train.shape}, Val: {X_val.shape}, Test: {X_test.shape}, Classes: {target_names}"
     )
 
@@ -491,12 +492,15 @@ def run_training_pipeline():
 
     report = {
         "dataset": "NSL-KDD (KDDTrain+ / KDDTest+)",
-        "preprocessing": "log1p(duration, src_bytes, dst_bytes) + StandardScaler + OneHotEncoder (fit on train split only)",
+        "feature_schema": prep.schema_name,
+        "excluded_unobservable_content_features": 13,
+        "preprocessing": "28 live-observable flow features + log1p(duration, src_bytes, dst_bytes) + StandardScaler + OneHotEncoder (fit on train split only)",
         "total_train_samples": int(len(X_train)),
         "total_val_samples": int(len(X_val)),
         "total_test_samples": int(len(X_test)),
         "num_encoded_features": int(X_train.shape[1]),
         "selected_classifier": best_name,
+        "rare_class_thresholds": class_thresholds,
         "classifier": {
             "model_name": best_name,
             "accuracy": best_test_metrics["accuracy"],

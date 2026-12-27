@@ -1,4 +1,4 @@
-﻿# RNIDS First-Time Setup Script (Windows PowerShell)
+# RNIDS First-Time Setup Script (Windows PowerShell)
 # Creates virtual environment, installs dependencies, and trains ML models if needed.
 
 $ErrorActionPreference = "Stop"

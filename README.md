@@ -84,9 +84,11 @@ It provides a production-grade FastAPI REST API, a live packet sniffer with auto
 1. **Hybrid ML Detection Architecture**:
    - **Supervised Classifier (XGBoost / Random Forest)**: Multi-class classification for known attack categories (`DoS`, `Probe`, `R2L`, `U2R`, `normal`) trained with `log1p` byte/duration scaling and One-Hot Encoding fit strictly on the training split. Model selection compares Random Forest baseline, class-weighted RF, RF + SMOTE (train split only), and weighted XGBoost on a held-out validation split. See **Verified Evaluation Results** below for exact test scores.
    - **Deep Autoencoder**: Unsupervised neural network trained strictly on normal traffic (`122` encoded features) to detect novel anomalies via reconstruction Mean Squared Error (MSE), with the threshold chosen on a held-out validation set (never the test set).
-2. **Dual-Mode Packet Capture Engine**:
-   - **Live Scapy Sniffer**: Captures live network interface packets, aggregates them into bounded bidirectional flows (`OrderedDict` + `collections.deque` with time/size eviction), and computes real rolling 2-second and 100-connection per-host statistics. *(Note: NSL-KDD application-content features like `hot`, `num_failed_logins`, and `root_shell` cannot be inferred from header-only packets and default to `0`; for full payload-independent flow features, retraining on CICIDS2017 with CICFlowMeter is recommended.)*
-   - **Real-Time Traffic Simulator**: Generates synthetic web traffic and attack streams for zero-permission demos on Windows/Linux/cloud hosts. Clearly labeled as simulated in the UI.
+2. **Connection-Level Dual-Mode Capture & Batched Queue**:
+   - **Shared `FlowAggregator` (`app/packet_capture/flow_aggregator.py`)**: Judges **completed/expired connections** (closed via `FIN+FIN`, `RST`, idle timeout, or active timeout), NOT individual packets or half-open handshakes. Counts **completed connections** (not packets) in the rolling 2-second window and 100-connection per-host window.
+   - **High-Throughput Queue & Batching (`app/packet_capture/sniffer.py`)**: Scapy capture callback ignores loopback API/dashboard traffic (`8000`, `5173` via BPF + Python filter) and pushes headers into a bounded `queue.Queue`. A background worker runs vectorized `pipeline.predict_batch()` + single DB commit per batch — measured on CPU at **`1.62 ms/flow` (`618.9 flows/sec`, `77.1×` faster than `124.54 ms/flow` single-flow inference)** at batch size 96 (`2.79 ms/flow`, `44.6×` faster at batch size 32).
+   - **Real-Time Traffic Simulator**: Generates NSL-KDD-matched flows for zero-permission demos on Windows/Linux/cloud hosts. Clearly labeled as simulated in the UI.
+   - **CICIDS2017 Ready (`training/train_cicids2017.py`)**: Supports both PCAP extraction (reusing the exact same `FlowAggregator.extract_from_pcap`) and CICIDS2017 CSV training once the dataset is downloaded locally.
 3. **Dynamic Risk Assessment (0–100 Scale)**:
    - Adds ML confidence weight **only for attack/anomaly classes** so high-confidence normal traffic (even on SSH/DNS/HTTPS ports) stays `Low` and never raises false alerts.
 4. **JWT Authentication & Role-Based Access Control (RBAC)**:
@@ -103,30 +105,28 @@ It provides a production-grade FastAPI REST API, a live packet sniffer with auto
 
 ## 📊 Verified Evaluation Results (NSL-KDD `KDDTrain+` / `KDDTest+`)
 
-Preprocessing: `log1p(duration, src_bytes, dst_bytes)` + `StandardScaler` + `OneHotEncoder(handle_unknown="ignore")`, fit strictly on the 80% training split (`100,778` rows → `122` encoded features). Model and threshold selection use the 20% validation split (`25,195` rows); `KDDTest+` (`22,544` rows) is kept untouched until final reporting.
+**Feature Schema (`flow_observable_28`):** Uses ONLY the **28 live-observable flow features** (excluding the 13 unobservable host/login content features such as `logged_in`, `hot`, `num_failed_logins`, and `root_shell`) so training and live capture match 1-to-1. Preprocessing: `log1p(duration, src_bytes, dst_bytes)` + `StandardScaler` + `OneHotEncoder(handle_unknown="ignore")`, fit strictly on the 80% training split (`100,778` rows → **`109` encoded features**). Model and threshold selection use the 20% validation split (`25,195` rows); `KDDTest+` (`22,544` rows) is kept untouched until final reporting.
 
 ### Classifier Comparison on `KDDTest+`
 
 | Model | Val Macro-F1 | Test Accuracy | Test Weighted F1 | Test Macro F1 | R2L Recall | U2R Recall |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `rf_baseline` | 0.9584 | 74.72% | 0.7020 | 0.4833 | 2.47% | 1.50% |
-| `rf_class_weight` | 0.9630 | 73.80% | 0.6910 | 0.4727 | 0.80% | 1.00% |
-| `rf_smote` (train only) | 0.9749 | 74.29% | 0.7018 | 0.5048 | 4.54% | 6.00% |
-| **`xgboost_weighted` (selected)** | **0.9797** | **79.14%** | **0.7574** | **0.5719** | **11.15%** | **9.50%** |
+| `rf_baseline` | 0.9318 | 76.52% | 0.7286 | 0.5179 | 9.26% | 2.50% |
+| `rf_class_weight` | 0.9095 | 75.00% | 0.7118 | 0.5037 | 7.26% | 2.50% |
+| `rf_smote` (train only) | 0.9622 | 76.49% | 0.7329 | 0.5395 | 12.27% | 5.50% |
+| **`xgboost_weighted` (selected)** | **0.9708** | **79.15%** | **0.7611** | **0.5761** | **14.34%** | **8.50%** |
 
-> Rare classes (`R2L`, `U2R`) remain challenging on NSL-KDD `KDDTest+` due to severe distribution shift and novel test attack subtypes not present in `KDDTrain+`.
+> Rare classes (`R2L`, `U2R`) remain challenging on NSL-KDD `KDDTest+` due to severe class imbalance and novel test attack subtypes not present in `KDDTrain+`.
 
 ### Autoencoder & Hybrid Pipeline on `KDDTest+`
 
 | Pipeline | Metric | Value |
 | :--- | :--- | :---: |
-| **Autoencoder** (threshold `0.034985`, selected on validation normal set, FPR ≤ 5%) | Test ROC-AUC | **0.9619** |
-| **Autoencoder** (binary anomaly detection) | Test Recall / FPR | 81.66% / 8.53% |
-| **Hybrid (`xgboost_weighted` + Autoencoder + rare-class thresholds)** | Binary Accuracy | **89.03%** |
-| **Hybrid (`xgboost_weighted` + Autoencoder + rare-class thresholds)** | Binary Precision / Recall / F1 | 93.02% / 87.28% / **0.9006** (FPR 8.65%) |
-| **Hybrid `R2L` (validation-calibrated threshold `0.03`)** | Exact Label / Threat Catch | **26.87%** / **51.96%** |
-| **Hybrid `U2R` (validation-calibrated threshold `0.02`)** | Exact Label / Threat Catch | **19.50%** / **92.00%** |
-| **Simulated Zero-Day Packet Check** | MSE vs Threshold | `0.282605` > `0.034985` (**Detected**) |
+| **Autoencoder** (threshold `0.018223`, selected on validation normal set, FPR ≤ 5%) | Test ROC-AUC | **0.9552** |
+| **Autoencoder** (binary anomaly detection) | Test Recall / FPR | 73.64% / 8.18% |
+| **Hybrid (`xgboost_weighted` + Autoencoder + rare thresholds `r2l: 0.05, u2r: 0.02`)** | Binary Accuracy | **85.07%** |
+| **Hybrid (`xgboost_weighted` + Autoencoder + rare thresholds)** | Binary Precision / Recall / F1 | 92.66% / 80.13% / **0.8594** (FPR 8.39%) |
+| **Simulated Zero-Day Packet Check** | MSE vs Threshold | `0.047687` > `0.018223` (**Detected**) |
 
 ### Leave-One-Attack-Family-Out (Zero-Day) Evaluation
 
@@ -134,8 +134,16 @@ Each attack family below was completely excluded from training (`KDDTrain+`) bef
 
 | Held-Out Family | Autoencoder Detection Rate | Hybrid Detection Rate |
 | :--- | :---: | :---: |
-| **`probe`** | 70.1% | **70.4%** |
-| **`u2r`** | 89.5% | **89.5%** |
+| **`probe`** | 89.5% | **89.5%** |
+| **`u2r`** | 78.0% | **80.0%** |
+
+### Inference Throughput Benchmark (CPU, 96 Completed Flows)
+
+| Mode | Latency / Flow | Throughput | Speedup |
+| :--- | :---: | :---: | :---: |
+| Single-flow (`predict_packet` loop) | 124.54 ms | 8.0 flows/sec | 1.0× |
+| Batched (`predict_batch`, `batch_size=32`) | 2.79 ms | 358.2 flows/sec | **44.6×** |
+| Batched (`predict_batch`, `batch_size=96`) | 1.62 ms | 618.9 flows/sec | **77.1×** |
 
 *(All values are generated directly by `python training/train_models.py` and saved to `reports/metrics_summary.json`.)*
 

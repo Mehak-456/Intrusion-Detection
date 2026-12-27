@@ -6,15 +6,19 @@ All test artifacts are written to pytest's isolated tmp_path so production model
 import os
 import numpy as np
 import pandas as pd
-from app.preprocessing.preprocessor import DataPreprocessor, FEATURE_NAMES
+from app.preprocessing.preprocessor import (
+    DataPreprocessor,
+    FLOW_OBSERVABLE_FEATURES,
+    CONTENT_FEATURES_EXCLUDED,
+)
 from app.ml.autoencoder import AutoencoderModel
 
 
 def test_preprocessor_log1p_and_onehot(tmp_path):
-    """Verify log1p transforms skewed byte columns and OneHotEncoder fits cleanly without leaking unseen values."""
+    """Verify observable flow-native schema excludes unobservable content features and uses OHE+log1p."""
     rows = []
     for i in range(10):
-        row = {f: 0 for f in FEATURE_NAMES}
+        row = {f: 0 for f in FLOW_OBSERVABLE_FEATURES}
         row.update({
             "duration": i * 10,
             "protocol_type": "tcp" if i % 2 == 0 else "udp",
@@ -28,12 +32,13 @@ def test_preprocessor_log1p_and_onehot(tmp_path):
     df = pd.DataFrame(rows)
     y = pd.Series(["normal"] * 5 + ["dos"] * 5)
 
-    prep = DataPreprocessor()
+    prep = DataPreprocessor(use_observable_only=True)
     X_enc, y_enc = prep.fit_transform_df(df, y)
     assert X_enc.shape[0] == 10
-    # More than 41 columns because protocol/service/flag are one-hot encoded
-    assert X_enc.shape[1] > 41
     assert len(prep.feature_names) == X_enc.shape[1]
+    assert prep.schema_name == "flow_observable_28"
+    for excluded in CONTENT_FEATURES_EXCLUDED:
+        assert excluded not in prep.numeric_features
 
     # Save & reload inside tmp_path (never touches production models/)
     prep.save_artifacts(model_dir=str(tmp_path))

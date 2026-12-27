@@ -20,27 +20,36 @@ class CaptureStatusResponse(BaseModel):
     live_running: bool
     simulation_running: bool
     packets_processed: int
+    packets_enqueued: int = 0
+    packets_dropped: int = 0
+    packets_ignored: int = 0
+    queue_depth: int = 0
+    active_flows: int = 0
+    flows_completed: int = 0
+    flows_scored: int = 0
 
 
 @router.get("/status", response_model=CaptureStatusResponse)
 def get_capture_status(current_user: User = Depends(get_current_user)):
-    """Returns status of live sniffer and simulator background threads."""
+    """Returns status and flow/queue telemetry of live sniffer and simulator threads."""
     sim_running = simulator.is_running
     live_running = live_sniffer.is_running
-    
+
     if live_running:
         mode = "live"
     elif sim_running:
         mode = "simulation"
     else:
         mode = "stopped"
-        
+
+    stats = live_sniffer.get_stats()
     return CaptureStatusResponse(
         mode=mode,
         is_active=bool(live_running or sim_running),
         live_running=live_running,
         simulation_running=sim_running,
-        packets_processed=simulator.packet_count
+        packets_processed=simulator.packet_count,
+        **stats,
     )
 
 

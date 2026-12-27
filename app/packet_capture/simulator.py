@@ -32,8 +32,8 @@ ATTACK_SIMULATION_PROFILES = [
     {"type": "r2l", "weight": 5, "src_ip": "198.51.100.", "dst_ip": "10.0.0.5", "port": 20, "proto": "tcp", "service": "ftp_data", "flag": "SF"},
     {"type": "r2l", "weight": 3, "src_ip": "198.51.100.", "dst_ip": "10.0.0.5", "port": 23, "proto": "tcp", "service": "telnet", "flag": "RSTO"},
 
-    # 4% U2R (Buffer Overflow / Privilege Escalation)
-    {"type": "u2r", "weight": 4, "src_ip": "10.0.0.100", "dst_ip": "10.0.0.1", "port": 21, "proto": "tcp", "service": "ftp", "flag": "SF"},
+    # 4% U2R (Real KDDTrain+ buffer_overflow/rootkit telnet profile)
+    {"type": "u2r", "weight": 4, "src_ip": "10.0.0.100", "dst_ip": "10.0.0.1", "port": 23, "proto": "tcp", "service": "telnet", "flag": "SF"},
 
     # 3% Zero-Day Anomaly (Novel Pattern)
     {"type": "zero_day", "weight": 3, "src_ip": "203.0.113.", "dst_ip": "10.0.0.99", "port": 9999, "proto": "tcp", "service": "other", "flag": "OTH"}
@@ -202,14 +202,16 @@ class PacketSimulator:
             num_compromised = 0
             root_shell = 0
         elif atype == "u2r":
-            duration = random.randint(5, 60)
-            src_bytes = random.randint(1000, 5000)
-            dst_bytes = random.randint(2000, 10000)
+            # Real KDDTrain+ buffer_overflow/loadmodule/rootkit profile (tcp/telnet/SF)
+            duration = random.randint(40, 65)
+            src_bytes = random.randint(1200, 2000)
+            dst_bytes = random.randint(3000, 4600)
             count = 1
             srv_count = 1
             serror_rate = 0.0
-            dst_host_count = random.randint(1, 20)
-            dst_host_srv_count = random.randint(1, 20)
+            dst_host_count = random.randint(1, 5)
+            dst_host_srv_count = random.randint(1, 5)
+            dst_host_same_src_port_rate = 1.0
             logged_in = 1
             num_failed_logins = 0
             hot = random.randint(3, 8)

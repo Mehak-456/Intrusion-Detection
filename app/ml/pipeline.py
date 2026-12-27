@@ -1,10 +1,12 @@
 """
 Hybrid Machine Learning Prediction Pipeline for RNIDS.
-Integrates supervised signature detection (best of Random Forest / XGBoost with
-validation-calibrated rare-class thresholds) and Deep Autoencoder zero-day anomaly detection.
+Supports vectorized batched inference (`predict_batch`) for high-throughput connection
+classification combining supervised signatures (RF/XGBoost with validation-calibrated
+rare-class thresholds) and Deep Autoencoder zero-day anomaly detection.
 """
 
-from typing import Dict, Any, Tuple, Optional
+import numpy as np
+from typing import Dict, Any, Tuple, Optional, List
 from app.preprocessing.preprocessor import preprocessor
 from app.ml.random_forest import RandomForestModel
 from app.ml.autoencoder import AutoencoderModel
@@ -20,16 +22,7 @@ def hybrid_decide(
     class_probabilities: Optional[Dict[str, float]] = None,
     class_thresholds: Optional[Dict[str, float]] = None,
 ) -> Tuple[str, bool, str]:
-    """Combines supervised classifier prediction with Autoencoder anomaly verdict.
-
-    If validation-calibrated rare-class thresholds (e.g., for 'u2r' / 'r2l') are provided,
-    a rare attack class whose probability meets its calibrated threshold is surfaced
-    directly even when the majority 'normal' class has higher raw probability.
-
-    Returns:
-        (final_classification, is_threat, threat_category)
-    """
-    # Check rare-class calibrated thresholds first (most severe first)
+    """Combines supervised classifier prediction with Autoencoder anomaly verdict."""
     if class_probabilities and class_thresholds:
         for rare_cls in ("u2r", "r2l"):
             thresh = class_thresholds.get(rare_cls)
@@ -65,8 +58,9 @@ class HybridInferencePipeline:
         self.is_ready = prep_ok and rf_ok and ae_ok
         if self.is_ready:
             logger.info(
-                f"[Hybrid Pipeline] Ready (Classifier: {self.rf_model.model_name}, "
-                f"Features: {len(preprocessor.feature_names)}, "
+                f"[Hybrid Pipeline] Ready (Schema: {preprocessor.schema_name}, "
+                f"Classifier: {self.rf_model.model_name}, "
+                f"Encoded features: {len(preprocessor.feature_names)}, "
                 f"AE Threshold: {self.autoencoder_model.threshold:.6f}, "
                 f"Rare thresholds: {self.rf_model.class_thresholds})."
             )
@@ -74,62 +68,80 @@ class HybridInferencePipeline:
             logger.warning("[Hybrid Pipeline] ML artifacts missing or incomplete. Training required.")
         return self.is_ready
 
-    def predict_packet(self, raw_features: Dict[str, Any]) -> Dict[str, Any]:
-        """Runs hybrid inference on single packet feature dictionary."""
+    def predict_batch(self, raw_flows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Runs vectorized hybrid inference across a batch of completed flow dictionaries."""
+        if not raw_flows:
+            return []
         if not self.is_ready:
             if not self.load_pipeline():
                 raise RuntimeError("ML Pipeline artifacts are missing. Run training script first.")
 
-        # 1. Transform raw packet into log1p + scaled + one-hot encoded vector
-        scaled_vector = preprocessor.transform_single_packet(raw_features)
+        # 1. Vectorized preprocessing
+        X_batch = preprocessor.transform_batch(raw_flows)
 
-        # 2. Supervised Classifier Inference (Known Attacks)
-        rf_label, rf_confidence, class_probs = self.rf_model.predict_single(
-            scaled_vector, preprocessor.target_encoder
-        )
+        # 2. Vectorized supervised classifier inference
+        probs_batch = self.rf_model.model.predict_proba(X_batch)
+        classes = [str(c) for c in preprocessor.target_encoder.classes_]
 
-        # 3. Autoencoder Inference (Zero-Day Anomaly Detection)
-        ae_mse, ae_is_anomaly = self.autoencoder_model.predict_reconstruction_error(scaled_vector)
+        # 3. Vectorized Autoencoder MSE computation (ONE forward pass for entire batch)
+        mse_batch = self.autoencoder_model.compute_mse(X_batch)
+        ae_thresh = float(self.autoencoder_model.threshold)
+        rare_thresholds = self.rf_model.class_thresholds
 
-        # 4. Hybrid Decision Logic (with validation-calibrated rare-class thresholds)
-        final_classification, is_threat, threat_category = hybrid_decide(
-            rf_label=rf_label,
-            rf_confidence=rf_confidence,
-            ae_is_anomaly=ae_is_anomaly,
-            confidence_threshold=0.65,
-            class_probabilities=class_probs,
-            class_thresholds=self.rf_model.class_thresholds,
-        )
+        results: List[Dict[str, Any]] = []
+        for i, raw in enumerate(raw_flows):
+            probs = probs_batch[i]
+            max_idx = int(np.argmax(probs))
+            rf_label = classes[max_idx]
+            rf_confidence = float(probs[max_idx])
+            class_probs = {classes[j]: float(probs[j]) for j in range(len(classes))}
 
-        # 5. Calibrated Risk Assessment Calculation (0-100 Score, non-saturating)
-        dst_port = int(raw_features.get("dst_port", 0))
-        src_bytes = int(raw_features.get("src_bytes", 0))
-        eff_conf = class_probs.get(final_classification.lower(), rf_confidence)
+            ae_mse = float(mse_batch[i])
+            ae_is_anomaly = bool(ae_mse > ae_thresh)
 
-        risk_result = calculate_risk_score(
-            classification=final_classification,
-            rf_confidence=eff_conf,
-            ae_mse=ae_mse,
-            ae_threshold=self.autoencoder_model.threshold,
-            dst_port=dst_port,
-            src_bytes=src_bytes,
-        )
+            final_classification, is_threat, threat_category = hybrid_decide(
+                rf_label=rf_label,
+                rf_confidence=rf_confidence,
+                ae_is_anomaly=ae_is_anomaly,
+                confidence_threshold=0.65,
+                class_probabilities=class_probs,
+                class_thresholds=rare_thresholds,
+            )
 
-        return {
-            "final_classification": final_classification,
-            "threat_category": threat_category,
-            "is_threat": is_threat,
-            "rf_prediction": rf_label,
-            "rf_confidence": round(rf_confidence, 4),
-            "classifier_name": self.rf_model.model_name,
-            "autoencoder_mse": round(ae_mse, 6),
-            "autoencoder_threshold": round(self.autoencoder_model.threshold, 6),
-            "is_zero_day": bool(final_classification == "Zero-Day Anomaly"),
-            "risk_score": risk_result["risk_score"],
-            "severity": risk_result["severity"],
-            "recommendation": risk_result["recommendation"],
-            "class_probabilities": class_probs,
-        }
+            dst_port = int(raw.get("dst_port", 0))
+            src_bytes = int(raw.get("src_bytes", 0))
+            eff_conf = class_probs.get(final_classification.lower(), rf_confidence)
+
+            risk_result = calculate_risk_score(
+                classification=final_classification,
+                rf_confidence=eff_conf,
+                ae_mse=ae_mse,
+                ae_threshold=ae_thresh,
+                dst_port=dst_port,
+                src_bytes=src_bytes,
+            )
+
+            results.append({
+                "final_classification": final_classification,
+                "threat_category": threat_category,
+                "is_threat": is_threat,
+                "rf_prediction": rf_label,
+                "rf_confidence": round(rf_confidence, 4),
+                "classifier_name": self.rf_model.model_name,
+                "autoencoder_mse": round(ae_mse, 6),
+                "autoencoder_threshold": round(ae_thresh, 6),
+                "is_zero_day": bool(final_classification == "Zero-Day Anomaly"),
+                "risk_score": risk_result["risk_score"],
+                "severity": risk_result["severity"],
+                "recommendation": risk_result["recommendation"],
+                "class_probabilities": class_probs,
+            })
+
+        return results
+
+    def predict_packet(self, raw_features: Dict[str, Any]) -> Dict[str, Any]:
+        """Single-flow convenience wrapper delegating to `predict_batch`."""
+        return self.predict_batch([raw_features])[0]
 
 
 pipeline = HybridInferencePipeline()

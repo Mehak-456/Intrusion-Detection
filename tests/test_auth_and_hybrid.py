@@ -139,18 +139,23 @@ def test_feature_extractor_bidirectional_flow_and_bounded_window():
         def __len__(self):
             return self._size
 
-    # Forward packet (initiator -> responder): dst_bytes MUST be 0 (not random!)
+    # Forward SYN alone (half-finished handshake) must NOT emit a prediction yet
     f1 = extract_features_from_scapy_packet(_FakePkt("192.168.1.10", "10.0.0.5", 50000, 80, "S", 64))
-    assert f1["src_bytes"] == 64
-    assert f1["dst_bytes"] == 0
-    assert f1["flag"] == "S0"
+    assert f1 is None
 
-    # Reverse packet (responder -> initiator): updates dst_bytes deterministically
+    # Reverse SYN-ACK still open -> returns None
     f2 = extract_features_from_scapy_packet(_FakePkt("10.0.0.5", "192.168.1.10", 80, 50000, "SA", 120))
-    assert f2["src_bytes"] == 64
-    assert f2["dst_bytes"] == 120
-    assert f2["flag"] == "SF"
-    assert f2["dst_host_count"] >= 1
+    assert f2 is None
+
+    # Initiator FIN + Responder FIN closes connection -> emits ONE flow record with exact bytes
+    assert extract_features_from_scapy_packet(_FakePkt("192.168.1.10", "10.0.0.5", 50000, 80, "FA", 52)) is None
+    completed = extract_features_from_scapy_packet(_FakePkt("10.0.0.5", "192.168.1.10", 80, 50000, "FA", 52))
+    assert completed is not None
+    assert completed["src_bytes"] == 116
+    assert completed["dst_bytes"] == 172
+    assert completed["flag"] == "SF"
+    assert completed["count"] == 1
+    assert completed["dst_host_count"] == 1
     assert FLOW_WINDOW.maxlen == MAX_FLOW_WINDOW
 
 

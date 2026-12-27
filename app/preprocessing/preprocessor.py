@@ -1,8 +1,10 @@
 """
 Data Preprocessing Engine for RNIDS.
-Handles NSL-KDD dataset loading, cleaning, log1p transformation of skewed byte/duration
-features, One-Hot Encoding of categorical features (fit strictly on training data),
-StandardScaler normalization, and single-packet real-time feature vector transformation.
+Uses the 28 flow-native observable features (zero always-0 host/login content features
+like `logged_in`, `hot`, or `root_shell`), so training and live Scapy capture share
+the exact same observable feature schema.
+
+Includes vectorized batch transformation (`transform_batch`) for high-throughput inference.
 """
 
 import os
@@ -14,7 +16,7 @@ from sklearn.preprocessing import StandardScaler, OneHotEncoder, LabelEncoder
 from app.config.settings import settings
 from app.utils.logger import logger
 
-# 41 raw feature columns of NSL-KDD dataset
+# Full 41 raw feature columns of NSL-KDD CSV files
 FEATURE_NAMES = [
     "duration", "protocol_type", "service", "flag", "src_bytes", "dst_bytes",
     "land", "wrong_fragment", "urgent", "hot", "num_failed_logins", "logged_in",
@@ -29,8 +31,18 @@ FEATURE_NAMES = [
     "dst_host_srv_rerror_rate"
 ]
 
+# Host/application content features that cannot be observed from live packet headers
+CONTENT_FEATURES_EXCLUDED = [
+    "hot", "num_failed_logins", "logged_in", "num_compromised", "root_shell",
+    "su_attempted", "num_root", "num_file_creations", "num_shells",
+    "num_access_files", "num_outbound_cmds", "is_host_login", "is_guest_login",
+]
+
+# 28 observable flow-native features matching training and live FlowAggregator 1-to-1
+FLOW_OBSERVABLE_FEATURES = [f for f in FEATURE_NAMES if f not in CONTENT_FEATURES_EXCLUDED]
+
 CATEGORICAL_FEATURES = ["protocol_type", "service", "flag"]
-NUMERIC_FEATURES = [f for f in FEATURE_NAMES if f not in CATEGORICAL_FEATURES]
+NUMERIC_FEATURES = [f for f in FLOW_OBSERVABLE_FEATURES if f not in CATEGORICAL_FEATURES]
 LOG_TRANSFORM_FEATURES = ["duration", "src_bytes", "dst_bytes"]
 
 # Attack category mappings
@@ -70,17 +82,20 @@ def _apply_log1p(df_num: pd.DataFrame) -> pd.DataFrame:
 
 
 class DataPreprocessor:
-    def __init__(self):
+    def __init__(self, use_observable_only: bool = True):
         self.scaler = StandardScaler()
         self.ohe = OneHotEncoder(handle_unknown="ignore", sparse_output=False, dtype=np.float32)
         self.target_encoder = LabelEncoder()
-        self.raw_feature_names: List[str] = list(FEATURE_NAMES)
-        self.numeric_features: List[str] = list(NUMERIC_FEATURES)
+        self.use_observable_only: bool = use_observable_only
+        self.raw_feature_names: List[str] = (
+            list(FLOW_OBSERVABLE_FEATURES) if use_observable_only else list(FEATURE_NAMES)
+        )
+        self.numeric_features: List[str] = [f for f in self.raw_feature_names if f not in CATEGORICAL_FEATURES]
         self.categorical_features: List[str] = list(CATEGORICAL_FEATURES)
         self.log_features: List[str] = list(LOG_TRANSFORM_FEATURES)
-        self.feature_names: List[str] = list(FEATURE_NAMES)
+        self.feature_names: List[str] = list(self.raw_feature_names)
         self.encoding_mode: str = "onehot_log1p"
-        # Legacy fallback for older saved LabelEncoder artifacts
+        self.schema_name: str = "flow_observable_28" if use_observable_only else "nsl_kdd_41"
         self.label_encoders: Dict[str, LabelEncoder] = {}
         self.is_fitted: bool = False
 
@@ -88,7 +103,8 @@ class DataPreprocessor:
         self, X_train_df: pd.DataFrame, y_train: pd.Series
     ) -> Tuple[np.ndarray, np.ndarray]:
         """Fits log1p + StandardScaler + OneHotEncoder strictly on training data and transforms it."""
-        X_num = _apply_log1p(X_train_df[self.numeric_features].apply(pd.to_numeric, errors="coerce").fillna(0.0))
+        num_df = X_train_df[self.numeric_features].apply(pd.to_numeric, errors="coerce").fillna(0.0)
+        X_num = _apply_log1p(num_df)
         X_num_scaled = self.scaler.fit_transform(X_num.values.astype(np.float64)).astype(np.float32)
 
         X_cat = X_train_df[self.categorical_features].astype(str)
@@ -107,7 +123,8 @@ class DataPreprocessor:
         """Transforms a DataFrame using the already-fitted scaler and OneHotEncoder."""
         if not self.is_fitted:
             raise RuntimeError("DataPreprocessor is not fitted or loaded.")
-        X_num = _apply_log1p(X_df[self.numeric_features].apply(pd.to_numeric, errors="coerce").fillna(0.0))
+        num_df = X_df[self.numeric_features].apply(pd.to_numeric, errors="coerce").fillna(0.0)
+        X_num = _apply_log1p(num_df)
         X_num_scaled = self.scaler.transform(X_num.values.astype(np.float64)).astype(np.float32)
         X_cat = X_df[self.categorical_features].astype(str)
         X_cat_ohe = self.ohe.transform(X_cat).astype(np.float32)
@@ -121,25 +138,26 @@ class DataPreprocessor:
         train_df = load_nsl_kdd_dataframe(train_path)
         test_df = load_nsl_kdd_dataframe(test_path)
 
-        X_train, y_train = self.fit_transform_df(train_df[FEATURE_NAMES], train_df["macro_label"])
-        X_test = self.transform_df(test_df[FEATURE_NAMES])
+        X_train, y_train = self.fit_transform_df(train_df[self.raw_feature_names], train_df["macro_label"])
+        X_test = self.transform_df(test_df[self.raw_feature_names])
         y_test = self.target_encoder.transform(test_df["macro_label"])
 
         if save:
             self.save_artifacts(model_dir=model_dir)
         logger.info(
-            f"[Preprocessor] Complete. Encoded features: {X_train.shape[1]}, "
+            f"[Preprocessor] Complete ({self.schema_name}). Encoded features: {X_train.shape[1]}, "
             f"Target classes: {list(self.target_encoder.classes_)}"
         )
         return X_train, y_train, X_test, y_test
 
     def save_artifacts(self, model_dir: Optional[str] = None) -> None:
-        """Saves fitted scaler, encoders, and transformed feature names to disk."""
+        """Saves fitted scaler, encoders, schema metadata, and transformed feature names to disk."""
         target_dir = model_dir or settings.MODEL_DIR
         os.makedirs(target_dir, exist_ok=True)
         joblib.dump(self.scaler, os.path.join(target_dir, "scaler.pkl"))
         joblib.dump({
             "encoding_mode": self.encoding_mode,
+            "schema_name": self.schema_name,
             "ohe": self.ohe,
             "target": self.target_encoder,
             "numeric_features": self.numeric_features,
@@ -147,10 +165,10 @@ class DataPreprocessor:
             "log_features": self.log_features,
         }, os.path.join(target_dir, "label_encoder.pkl"))
         joblib.dump(self.feature_names, os.path.join(target_dir, "feature_names.pkl"))
-        logger.info(f"[Preprocessor] Artifacts saved to {target_dir}")
+        logger.info(f"[Preprocessor] Artifacts saved to {target_dir} (schema={self.schema_name})")
 
     def load_artifacts(self, model_dir: Optional[str] = None) -> bool:
-        """Loads fitted transformers from disk (supports both new OHE+log1p and legacy LabelEncoder)."""
+        """Loads fitted transformers from disk."""
         target_dir = model_dir or settings.MODEL_DIR
         scaler_path = os.path.join(target_dir, "scaler.pkl")
         encoder_path = os.path.join(target_dir, "label_encoder.pkl")
@@ -167,6 +185,8 @@ class DataPreprocessor:
                 self.numeric_features = encoders.get("numeric_features", list(NUMERIC_FEATURES))
                 self.categorical_features = encoders.get("categorical_features", list(CATEGORICAL_FEATURES))
                 self.log_features = encoders.get("log_features", list(LOG_TRANSFORM_FEATURES))
+                self.schema_name = encoders.get("schema_name", "flow_observable_28")
+                self.raw_feature_names = list(self.numeric_features) + list(self.categorical_features)
                 self.label_encoders = {}
             else:
                 self.encoding_mode = "legacy_label"
@@ -179,36 +199,53 @@ class DataPreprocessor:
             logger.error(f"[Preprocessor] Failed to load preprocessor artifacts: {e}")
             return False
 
-    def transform_single_packet(self, raw_features: Dict[str, Any]) -> np.ndarray:
-        """Transforms a single raw packet feature dictionary into scaled 2D numpy array [1, n_features]."""
+    def transform_batch(self, raw_features_list: List[Dict[str, Any]]) -> np.ndarray:
+        """Vectorized transformation of a batch of flow dictionaries -> [N, n_features] float32."""
         if not self.is_fitted:
             raise RuntimeError("DataPreprocessor is not fitted or loaded.")
+        if not raw_features_list:
+            return np.empty((0, len(self.feature_names)), dtype=np.float32)
 
         if self.encoding_mode == "onehot_log1p":
-            num_vals = []
-            for feat in self.numeric_features:
-                val = float(raw_features.get(feat, 0.0) or 0.0)
-                if feat in self.log_features:
-                    val = float(np.log1p(max(0.0, val)))
-                num_vals.append(val)
-            X_num_scaled = self.scaler.transform(np.array([num_vals], dtype=np.float64)).astype(np.float32)
+            num_cols = self.numeric_features
+            log_set = set(self.log_features)
+            num_arr = np.empty((len(raw_features_list), len(num_cols)), dtype=np.float64)
+            for i, raw in enumerate(raw_features_list):
+                for j, feat in enumerate(num_cols):
+                    v = float(raw.get(feat, 0.0) or 0.0)
+                    if feat in log_set:
+                        v = np.log1p(v if v > 0.0 else 0.0)
+                    num_arr[i, j] = v
+            X_num_scaled = self.scaler.transform(num_arr).astype(np.float32)
 
-            cat_vals = [[str(raw_features.get(feat, "")) for feat in self.categorical_features]]
-            cat_df = pd.DataFrame(cat_vals, columns=self.categorical_features)
+            cat_cols = self.categorical_features
+            cat_rows = [
+                [str(raw.get(feat, "")) for feat in cat_cols]
+                for raw in raw_features_list
+            ]
+            # Avoid pandas overhead for small/medium batches by passing numpy object array when fitted on DF names
+            cat_df = pd.DataFrame(cat_rows, columns=cat_cols)
             X_cat_ohe = self.ohe.transform(cat_df).astype(np.float32)
             return np.hstack([X_num_scaled, X_cat_ohe])
 
-        # Legacy LabelEncoder fallback
-        row = []
-        for feat in FEATURE_NAMES:
-            val = raw_features.get(feat, 0)
-            if feat in CATEGORICAL_FEATURES and feat in self.label_encoders:
-                le = self.label_encoders[feat]
-                str_val = str(val)
-                val = le.transform([str_val])[0] if str_val in le.classes_ else 0
-            row.append(float(val))
-        df_row = pd.DataFrame([row], columns=FEATURE_NAMES)
-        return self.scaler.transform(df_row)
+        # Legacy fallback
+        rows = []
+        for raw in raw_features_list:
+            row = []
+            for feat in FEATURE_NAMES:
+                val = raw.get(feat, 0)
+                if feat in CATEGORICAL_FEATURES and feat in self.label_encoders:
+                    le = self.label_encoders[feat]
+                    sv = str(val)
+                    val = le.transform([sv])[0] if sv in le.classes_ else 0
+                row.append(float(val))
+            rows.append(row)
+        df = pd.DataFrame(rows, columns=FEATURE_NAMES)
+        return self.scaler.transform(df)
+
+    def transform_single_packet(self, raw_features: Dict[str, Any]) -> np.ndarray:
+        """Transforms a single flow dictionary into scaled 2D numpy array [1, n_features]."""
+        return self.transform_batch([raw_features])
 
 
 preprocessor = DataPreprocessor()

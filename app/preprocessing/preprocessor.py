@@ -45,54 +45,6 @@ CATEGORICAL_FEATURES = ["protocol_type", "service", "flag"]
 NUMERIC_FEATURES = [f for f in FLOW_OBSERVABLE_FEATURES if f not in CATEGORICAL_FEATURES]
 LOG_TRANSFORM_FEATURES = ["duration", "src_bytes", "dst_bytes"]
 
-# 21 exact CICIDS2017 / CICFlowMeter flow features computed identically in FlowAggregator.
-# The 6 binary `*_Flag Count` columns are intentionally excluded because CICFlowMeter's
-# original CICIDS2017 CSV export has a well-known flag-recording quirk (e.g., PSH=1,ACK=0
-# on 131k+ Monday benign flows vs PSH=1,ACK=1 on 13; FIN=1,SYN=1 on 0) that does not
-# match standard bidirectional TCP flow state tracking.
-CICIDS_LIVE_FEATURES = [
-    "Destination Port",
-    "Flow Duration",
-    "Total Fwd Packets",
-    "Total Backward Packets",
-    "Total Length of Fwd Packets",
-    "Total Length of Bwd Packets",
-    "Fwd Packet Length Max",
-    "Fwd Packet Length Min",
-    "Fwd Packet Length Mean",
-    "Fwd Packet Length Std",
-    "Bwd Packet Length Max",
-    "Bwd Packet Length Min",
-    "Bwd Packet Length Mean",
-    "Bwd Packet Length Std",
-    "Flow Bytes/s",
-    "Flow Packets/s",
-    "Flow IAT Mean",
-    "Flow IAT Std",
-    "Flow IAT Max",
-    "Flow IAT Min",
-    "Average Packet Size",
-]
-
-CICIDS_LOG_FEATURES = [
-    "Flow Duration",
-    "Total Fwd Packets",
-    "Total Backward Packets",
-    "Total Length of Fwd Packets",
-    "Total Length of Bwd Packets",
-    "Fwd Packet Length Max",
-    "Fwd Packet Length Mean",
-    "Bwd Packet Length Max",
-    "Bwd Packet Length Mean",
-    "Flow Bytes/s",
-    "Flow Packets/s",
-    "Flow IAT Mean",
-    "Flow IAT Std",
-    "Flow IAT Max",
-    "Flow IAT Min",
-    "Average Packet Size",
-]
-
 # Attack category mappings
 ATTACK_MAP = {
     "normal": "normal",
@@ -227,16 +179,7 @@ class DataPreprocessor:
             self.scaler = joblib.load(scaler_path)
             encoders = joblib.load(encoder_path)
             self.target_encoder = encoders["target"]
-            if encoders.get("encoding_mode") == "numeric_log1p":
-                self.encoding_mode = "numeric_log1p"
-                self.ohe = None
-                self.numeric_features = encoders.get("numeric_features", list(CICIDS_LIVE_FEATURES))
-                self.categorical_features = []
-                self.log_features = encoders.get("log_features", list(CICIDS_LOG_FEATURES))
-                self.schema_name = encoders.get("schema_name", "cicids2017_live_21")
-                self.raw_feature_names = list(self.numeric_features)
-                self.label_encoders = {}
-            elif encoders.get("encoding_mode") == "onehot_log1p" and "ohe" in encoders:
+            if encoders.get("encoding_mode") == "onehot_log1p" and "ohe" in encoders:
                 self.encoding_mode = "onehot_log1p"
                 self.ohe = encoders["ohe"]
                 self.numeric_features = encoders.get("numeric_features", list(NUMERIC_FEATURES))
@@ -262,24 +205,6 @@ class DataPreprocessor:
             raise RuntimeError("DataPreprocessor is not fitted or loaded.")
         if not raw_features_list:
             return np.empty((0, len(self.feature_names)), dtype=np.float32)
-
-        if self.encoding_mode == "numeric_log1p":
-            num_cols = self.numeric_features
-            log_set = set(self.log_features)
-            num_arr = np.empty((len(raw_features_list), len(num_cols)), dtype=np.float64)
-            for i, raw in enumerate(raw_features_list):
-                for j, feat in enumerate(num_cols):
-                    v = raw.get(feat, 0.0)
-                    try:
-                        vf = float(v if v is not None else 0.0)
-                    except (TypeError, ValueError):
-                        vf = 0.0
-                    if not np.isfinite(vf):
-                        vf = 0.0
-                    if feat in log_set:
-                        vf = np.log1p(vf if vf > 0.0 else 0.0)
-                    num_arr[i, j] = vf
-            return self.scaler.transform(num_arr).astype(np.float32)
 
         if self.encoding_mode == "onehot_log1p":
             num_cols = self.numeric_features

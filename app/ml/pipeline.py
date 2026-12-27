@@ -113,8 +113,8 @@ class HybridInferencePipeline:
                 class_thresholds=rare_thresholds,
             )
 
-            dst_port = int(raw.get("dst_port", raw.get("Destination Port", 0)) or 0)
-            src_bytes = int(raw.get("src_bytes", raw.get("Total Length of Fwd Packets", 0)) or 0)
+            dst_port = int(raw.get("dst_port", 0))
+            src_bytes = int(raw.get("src_bytes", 0))
             eff_conf = class_probs.get(final_classification.lower(), rf_confidence)
 
             risk_result = calculate_risk_score(

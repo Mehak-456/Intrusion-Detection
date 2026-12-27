@@ -1,12 +1,11 @@
 """
 Real-Time Network Traffic Simulator for RNIDS.
-Generates CICIDS2017-compatible normal web/DNS/NTP/HTTPS flows and attack patterns
-(DoS, Port Scans, Brute Force/R2L, Bot/Infiltration/U2R, Zero-Day anomalies) for
-zero-permission demonstration on any OS.
+Generates NSL-KDD-realistic normal web/DNS flows and attack patterns (DoS, Port Scans,
+Brute Force, U2R, Zero-Day anomalies) for zero-permission demonstration on any OS.
 
-Note: Simulator output is strictly synthetic and clearly labeled as simulation mode.
-It is NEVER used to train or calibrate the Autoencoder (which trains strictly on
-real CICIDS2017 BENIGN flows).
+Normal traffic feature values are calibrated against real KDDTrain+ normal distributions
+(e.g., same_srv_rate=1.0, diff_srv_rate=0.0, logged_in=0 for UDP DNS, realistic
+dst_host_* counters) so normal traffic does not trigger spurious Autoencoder anomalies.
 """
 
 import time
@@ -286,169 +285,6 @@ class PacketSimulator:
             "dst_host_srv_serror_rate": serror_rate,
             "dst_host_rerror_rate": rerror_rate,
             "dst_host_srv_rerror_rate": rerror_rate,
-            **self._build_cicids_features(atype, dst_port, proto, src_bytes, dst_bytes),
-        }
-
-    @staticmethod
-    def _build_cicids_features(
-        atype: str, dst_port: int, proto: str, src_bytes: int, dst_bytes: int
-    ) -> Dict[str, float]:
-        """Builds the 21 CICIDS2017 flow features matching `CICIDS_LIVE_FEATURES`."""
-        if atype == "normal":
-            if proto == "udp":
-                # Real Monday BENIGN DNS (53) medians
-                fwd_pkts = 2.0
-                bwd_pkts = 2.0
-                fwd_min = float(random.randint(36, 48))
-                fwd_max = fwd_min
-                bwd_min = float(random.randint(90, 130))
-                bwd_max = bwd_min + float(random.randint(0, 6))
-                fwd_len = fwd_pkts * fwd_min
-                bwd_len = bwd_pkts * bwd_min
-                dur_us = float(random.randint(15000, 95000))
-                fwd_mean, fwd_std = fwd_min, 0.0
-                bwd_mean, bwd_std = (bwd_min + bwd_max) / 2.0, 2.0
-                iat_mean = dur_us / 3.0
-                iat_std = iat_mean * 0.4
-                iat_max = iat_mean * 1.4
-                iat_min = 3.0
-            else:
-                # Real Monday BENIGN HTTP/HTTPS web request medians
-                fwd_pkts = float(random.randint(4, 12))
-                bwd_pkts = float(random.randint(4, 12))
-                fwd_len = float(random.randint(250, 900))
-                bwd_len = float(random.randint(250, 4000))
-                fwd_min = 0.0
-                fwd_max = round(min(1200.0, fwd_len * 0.6), 2)
-                bwd_min = 0.0
-                bwd_max = round(min(1460.0, bwd_len * 0.5), 2)
-                fwd_mean = round(fwd_len / fwd_pkts, 4)
-                bwd_mean = round(bwd_len / bwd_pkts, 4)
-                fwd_std = round(fwd_mean * 1.1, 4)
-                bwd_std = round(bwd_mean * 1.2, 4)
-                dur_us = float(random.randint(120000, 5500000))
-                n_iats = max(1.0, fwd_pkts + bwd_pkts - 1.0)
-                iat_mean = round(dur_us / n_iats, 4)
-                iat_std = round(iat_mean * 0.8, 4)
-                iat_max = round(dur_us * 0.45, 4)
-                iat_min = float(random.randint(1, 50))
-        elif atype == "dos":
-            # CICIDS2017 DoS Hulk / DDoS-style high-rate HTTP flood
-            fwd_pkts = float(random.randint(5, 10))
-            bwd_pkts = float(random.randint(3, 7))
-            fwd_len = float(random.randint(20, 400))
-            bwd_len = float(random.randint(11500, 11650))
-            fwd_min = 0.0
-            fwd_max = round(fwd_len, 2)
-            bwd_min = 0.0
-            bwd_max = float(random.choice([4380, 5840, 7300, 11595]))
-            fwd_mean = round(fwd_len / fwd_pkts, 4)
-            bwd_mean = round(bwd_len / bwd_pkts, 4)
-            fwd_std = round(fwd_mean * 1.5, 4)
-            bwd_std = round(bwd_max * 0.6, 4)
-            dur_us = float(random.randint(15000, 95000000))
-            iat_mean = round(dur_us / max(1.0, fwd_pkts + bwd_pkts - 1.0), 4)
-            iat_std = round(iat_mean * 1.3, 4)
-            iat_max = round(dur_us * 0.8, 4)
-            iat_min = float(random.randint(0, 10))
-        elif atype == "probe":
-            # CICIDS2017 PortScan (1 fwd, 1 bwd, tiny 0-6 byte RST probe)
-            fwd_pkts = 1.0
-            bwd_pkts = 1.0
-            fwd_len = float(random.choice([0, 2, 6]))
-            bwd_len = 6.0
-            fwd_min = fwd_len
-            fwd_max = fwd_len
-            bwd_min = 6.0
-            bwd_max = 6.0
-            fwd_mean, fwd_std = fwd_len, 0.0
-            bwd_mean, bwd_std = 6.0, 0.0
-            dur_us = float(random.randint(20, 120))
-            iat_mean, iat_std, iat_max, iat_min = dur_us, 0.0, dur_us, dur_us
-        elif atype == "r2l":
-            # CICIDS2017 FTP/SSH-Patator brute force profile
-            fwd_pkts = float(random.randint(18, 25))
-            bwd_pkts = float(random.randint(28, 36))
-            fwd_len = float(random.randint(1900, 2300))
-            bwd_len = float(random.randint(2600, 3100))
-            fwd_min = 0.0
-            fwd_max = float(random.randint(580, 720))
-            bwd_min = 0.0
-            bwd_max = float(random.randint(900, 1050))
-            fwd_mean = round(fwd_len / fwd_pkts, 4)
-            bwd_mean = round(bwd_len / bwd_pkts, 4)
-            fwd_std = round(fwd_mean * 1.4, 4)
-            bwd_std = round(bwd_mean * 1.6, 4)
-            dur_us = float(random.randint(8000000, 15000000))
-            iat_mean = round(dur_us / (fwd_pkts + bwd_pkts - 1.0), 4)
-            iat_std = round(iat_mean * 1.1, 4)
-            iat_max = round(dur_us * 0.2, 4)
-            iat_min = 1.0
-        elif atype == "u2r":
-            # CICIDS2017 Bot / Infiltration profile (high-port 8080 C2 beacon or long exfil)
-            dst_port = 8080
-            fwd_pkts = float(random.randint(3, 5))
-            bwd_pkts = float(random.randint(3, 5))
-            fwd_len = float(random.randint(180, 220))
-            bwd_len = float(random.randint(110, 150))
-            fwd_min = 0.0
-            fwd_max = float(random.randint(180, 210))
-            bwd_min = 0.0
-            bwd_max = float(random.randint(110, 140))
-            fwd_mean = round(fwd_len / fwd_pkts, 4)
-            bwd_mean = round(bwd_len / bwd_pkts, 4)
-            fwd_std = round(fwd_mean * 1.4, 4)
-            bwd_std = round(bwd_mean * 1.3, 4)
-            dur_us = float(random.randint(45000, 120000))
-            iat_mean = round(dur_us / (fwd_pkts + bwd_pkts - 1.0), 4)
-            iat_std = round(iat_mean * 0.9, 4)
-            iat_max = round(dur_us * 0.5, 4)
-            iat_min = 1.0
-        else:
-            # Novel Zero-Day anomaly (extreme unusual packet sizes & timing unseen in benign CICIDS2017)
-            fwd_pkts = 120.0
-            bwd_pkts = 110.0
-            fwd_len = 1_800_000.0
-            bwd_len = 1_500_000.0
-            fwd_min = 14000.0
-            fwd_max = 18000.0
-            bwd_min = 12000.0
-            bwd_max = 16000.0
-            fwd_mean = 15000.0
-            bwd_mean = 13636.36
-            fwd_std = 1200.0
-            bwd_std = 1100.0
-            dur_us = 120_000_000.0
-            iat_mean = 524000.0
-            iat_std = 420000.0
-            iat_max = 5000000.0
-            iat_min = 25000.0
-
-        total_pkts = fwd_pkts + bwd_pkts
-        total_bytes = fwd_len + bwd_len
-        dur_sec = max(1e-6, dur_us / 1_000_000.0)
-        return {
-            "Destination Port": float(dst_port),
-            "Flow Duration": dur_us,
-            "Total Fwd Packets": fwd_pkts,
-            "Total Backward Packets": bwd_pkts,
-            "Total Length of Fwd Packets": fwd_len,
-            "Total Length of Bwd Packets": bwd_len,
-            "Fwd Packet Length Max": fwd_max,
-            "Fwd Packet Length Min": fwd_min,
-            "Fwd Packet Length Mean": fwd_mean,
-            "Fwd Packet Length Std": fwd_std,
-            "Bwd Packet Length Max": bwd_max,
-            "Bwd Packet Length Min": bwd_min,
-            "Bwd Packet Length Mean": bwd_mean,
-            "Bwd Packet Length Std": bwd_std,
-            "Flow Bytes/s": round(total_bytes / dur_sec, 4),
-            "Flow Packets/s": round(total_pkts / dur_sec, 4),
-            "Flow IAT Mean": iat_mean,
-            "Flow IAT Std": iat_std,
-            "Flow IAT Max": iat_max,
-            "Flow IAT Min": iat_min,
-            "Average Packet Size": round(total_bytes / max(1.0, total_pkts), 4),
         }
 
     def _simulation_loop(self) -> None:

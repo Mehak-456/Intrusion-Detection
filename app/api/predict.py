@@ -5,7 +5,7 @@ Accepts raw packet feature inputs and returns hybrid ML classification, confiden
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 from typing import Dict, Any, Optional
 from app.api.auth import get_current_user
 from app.database.connection import get_db
@@ -18,8 +18,6 @@ router = APIRouter(prefix="/predict", tags=["ML Predictions"])
 
 
 class PacketPredictionRequest(BaseModel):
-    model_config = ConfigDict(extra="allow")
-
     src_ip: Optional[str] = "192.168.1.105"
     dst_ip: Optional[str] = "10.0.0.1"
     src_port: Optional[int] = 54321

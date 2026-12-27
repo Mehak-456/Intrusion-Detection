@@ -1,19 +1,21 @@
 """
 Shared Connection-Level Flow Aggregator for RNIDS.
-Computes BOTH exact CICIDS2017-compatible flow features (via O(1)-memory Welford running
-stats for packet lengths & inter-arrival times) and NSL-KDD metadata fields so live
-Scapy capture and CICIDS2017 training share 100% identical observable features.
+Used identically by BOTH live Scapy capture (`sniffer.py`) and offline PCAP extraction
+(`extract_from_pcap` for training/evaluation), ensuring zero train/live feature mismatch.
 
-Safeguards:
+Fixes & Safeguards:
 - Judges CONNECTIONS (completed/expired flows), NOT individual packets.
-- Ghost-connection cooldown: ignores trailing ACKs/retransmits after FIN+FIN / RST for 5s.
-- Fast unanswered-SYN detection: `syn_timeout=3s` + immediate `syn_flood_pileup` alerting.
-- Zero dropped flood evictions: evicted flows are queued in `_pending_emitted` and scored.
-- Ignores loopback API/dashboard traffic (`8000`, `5173`).
-- Strictly bounded memory (O(1) stats per flow, capped OrderedDicts and deques).
+- Ghost-connection prevention: remembers recently closed connections (FIN+FIN / RST)
+  for `closed_cooldown` seconds (default 5s) and ignores trailing ACKs/retransmits.
+  Only a fresh TCP SYN (without ACK) starts a new connection on the same 5-tuple.
+- Fast unanswered-SYN detection: uses short `syn_timeout` (default 3s) for half-open SYNs
+  and emits immediate `syn_flood` alerts when unanswered SYNs pile up to a destination.
+- No dropped flood evictions: flows evicted when `active_flows` reaches `max_active_flows`
+  are queued in `_evicted_pending` so every evicted flow IS classified and persisted.
+- Ignores the application's own loopback traffic (`8000`, `5173`).
+- Strictly outputs the 28 observable flow-native features (no always-0 content features).
 """
 
-import math
 import time
 from collections import deque, OrderedDict
 from typing import Dict, Any, Tuple, List, Optional, Set
@@ -32,51 +34,10 @@ SERVICE_MAP = {
     80: "http",
     110: "pop_3",
     113: "auth",
-    123: "ntp_u",
     143: "imap4",
     443: "http_443",
-    587: "smtp",
-    993: "imap4",
-    995: "pop_3",
     8080: "http",
-    8443: "http_443",
 }
-
-
-class _RunningStats:
-    """O(1)-memory Welford accumulator for exact count, min, max, mean, and std."""
-    __slots__ = ("n", "mean", "m2", "min_v", "max_v", "total")
-
-    def __init__(self) -> None:
-        self.n = 0
-        self.mean = 0.0
-        self.m2 = 0.0
-        self.min_v = 0.0
-        self.max_v = 0.0
-        self.total = 0.0
-
-    def add(self, x: float) -> None:
-        self.n += 1
-        self.total += x
-        if self.n == 1:
-            self.min_v = x
-            self.max_v = x
-            self.mean = x
-            self.m2 = 0.0
-        else:
-            if x < self.min_v:
-                self.min_v = x
-            if x > self.max_v:
-                self.max_v = x
-            delta = x - self.mean
-            self.mean += delta / self.n
-            delta2 = x - self.mean
-            self.m2 += delta * delta2
-
-    def std(self) -> float:
-        if self.n < 2:
-            return 0.0
-        return math.sqrt(max(0.0, self.m2 / (self.n - 1)))
 
 
 def should_ignore_packet(
@@ -106,7 +67,6 @@ def parse_scapy_packet_header(packet) -> Optional[Dict[str, Any]]:
     dst_ip = str(ip_layer.dst)
     wrong_fragment = 1 if (getattr(ip_layer, "frag", 0) or 0) > 0 else 0
     pkt_len = len(packet) if hasattr(packet, "__len__") else 0
-    payload_len = 0
 
     src_port = 0
     dst_port = 0
@@ -120,10 +80,6 @@ def parse_scapy_packet_header(packet) -> Optional[Dict[str, Any]]:
         src_port = int(tcp_layer.sport)
         dst_port = int(tcp_layer.dport)
         tcp_flags = str(tcp_layer.flags)
-        try:
-            payload_len = len(bytes(tcp_layer.payload)) if getattr(tcp_layer, "payload", None) is not None else 0
-        except Exception:
-            payload_len = 0
         if "U" in tcp_flags or (getattr(tcp_layer, "urgptr", 0) or 0) > 0:
             urgent = 1
     elif packet.haslayer("UDP"):
@@ -131,10 +87,6 @@ def parse_scapy_packet_header(packet) -> Optional[Dict[str, Any]]:
         udp_layer = packet["UDP"]
         src_port = int(udp_layer.sport)
         dst_port = int(udp_layer.dport)
-        try:
-            payload_len = len(bytes(udp_layer.payload)) if getattr(udp_layer, "payload", None) is not None else 0
-        except Exception:
-            payload_len = 0
     elif packet.haslayer("ICMP"):
         protocol = "icmp"
 
@@ -148,7 +100,6 @@ def parse_scapy_packet_header(packet) -> Optional[Dict[str, Any]]:
         "protocol": protocol,
         "tcp_flags": tcp_flags,
         "pkt_len": pkt_len,
-        "payload_len": payload_len,
         "wrong_fragment": wrong_fragment,
         "urgent": urgent,
     }
@@ -173,6 +124,7 @@ def _is_unanswered_syn(flow: Dict[str, Any]) -> bool:
 
 
 def _derive_kdd_flag(flow: Dict[str, Any]) -> str:
+    """Derives NSL-KDD connection flag from observed TCP lifecycle flags."""
     if flow["protocol"] != "tcp":
         return "SF"
     flags = flow["flags_seen"]
@@ -200,43 +152,6 @@ def _derive_kdd_flag(flow: Dict[str, Any]) -> str:
     if has_fin:
         return "S2" if flow["fin_from_init"] else "S3"
     return "OTH"
-
-
-def _compute_cicids_features(flow: Dict[str, Any], dst_port: int) -> Dict[str, float]:
-    """Computes exact CICIDS2017 / CICFlowMeter-compatible features in O(1)."""
-    dur_sec = max(0.0, flow["last_seen"] - flow["start_time"])
-    dur_us = dur_sec * 1_000_000.0
-    fwd: _RunningStats = flow["fwd_len"]
-    bwd: _RunningStats = flow["bwd_len"]
-    iat: _RunningStats = flow["iat"]
-    total_pkts = fwd.n + bwd.n
-    total_bytes = fwd.total + bwd.total
-    # Match CICFlowMeter: avoid division by zero on single-packet flows
-    safe_dur_sec = dur_sec if dur_sec > 0 else 1e-6
-
-    return {
-        "Destination Port": float(dst_port),
-        "Flow Duration": round(dur_us, 2),
-        "Total Fwd Packets": float(fwd.n),
-        "Total Backward Packets": float(bwd.n),
-        "Total Length of Fwd Packets": float(fwd.total),
-        "Total Length of Bwd Packets": float(bwd.total),
-        "Fwd Packet Length Max": float(fwd.max_v),
-        "Fwd Packet Length Min": float(fwd.min_v),
-        "Fwd Packet Length Mean": round(fwd.mean, 4),
-        "Fwd Packet Length Std": round(fwd.std(), 4),
-        "Bwd Packet Length Max": float(bwd.max_v),
-        "Bwd Packet Length Min": float(bwd.min_v),
-        "Bwd Packet Length Mean": round(bwd.mean, 4),
-        "Bwd Packet Length Std": round(bwd.std(), 4),
-        "Flow Bytes/s": round(total_bytes / safe_dur_sec, 4) if dur_sec > 0 else 0.0,
-        "Flow Packets/s": round(total_pkts / safe_dur_sec, 4) if dur_sec > 0 else 0.0,
-        "Flow IAT Mean": round(iat.mean, 4),
-        "Flow IAT Std": round(iat.std(), 4),
-        "Flow IAT Max": round(iat.max_v, 4),
-        "Flow IAT Min": round(iat.min_v, 4),
-        "Average Packet Size": round(total_bytes / total_pkts, 4) if total_pkts > 0 else 0.0,
-    }
 
 
 class FlowAggregator:
@@ -272,13 +187,19 @@ class FlowAggregator:
         self.ignore_ports: Set[int] = set(ignore_ports) if ignore_ports is not None else set(DEFAULT_IGNORE_PORTS)
 
         self.active_flows: "OrderedDict[Tuple, Dict[str, Any]]" = OrderedDict()
+        # Recently closed 5-tuples to ignore trailing ACKs / retransmits (prevents ghost connections)
         self.recently_closed: "OrderedDict[Tuple, float]" = OrderedDict()
+        # Evicted / SYN-flood flows waiting to be scored (never silently dropped!)
         self._pending_emitted: List[Dict[str, Any]] = []
+        # Rate-limit SYN-pileup alerts per dst_ip
         self._last_syn_alert: Dict[str, float] = {}
 
+        # Rolling 2-second window of COMPLETED CONNECTIONS
         self.flow_window: deque = deque(maxlen=max_flow_window)
+        # Per-destination-host history of last 100 COMPLETED CONNECTIONS
         self.dst_host_history: "OrderedDict[str, deque]" = OrderedDict()
 
+        # Counters
         self.packets_seen: int = 0
         self.packets_ignored: int = 0
         self.ghost_packets_ignored: int = 0
@@ -299,6 +220,7 @@ class FlowAggregator:
         self.flows_evicted = 0
 
     def pop_pending_flows(self) -> List[Dict[str, Any]]:
+        """Drains evicted or SYN-flood flows so the worker scores every single one."""
         if not self._pending_emitted:
             return []
         drained = self._pending_emitted
@@ -313,7 +235,7 @@ class FlowAggregator:
     def _prune_recently_closed(self, now: float) -> None:
         cutoff = now - self.closed_cooldown
         while self.recently_closed:
-            _, closed_ts = next(iter(self.recently_closed.items()))
+            oldest_key, closed_ts = next(iter(self.recently_closed.items()))
             if closed_ts < cutoff or len(self.recently_closed) > self.max_closed_cache:
                 self.recently_closed.popitem(last=False)
             else:
@@ -325,7 +247,7 @@ class FlowAggregator:
         self.recently_closed.move_to_end(key)
 
     def _finalize_flow(self, flow: Dict[str, Any], now: float, reason: str) -> Dict[str, Any]:
-        """Emits both CICIDS2017 flow features and NSL-KDD-compatible connection metadata."""
+        """Computes the 28 observable connection-level features for a completed/expired flow."""
         self.flows_completed += 1
         self._prune_flow_window(now)
 
@@ -353,6 +275,7 @@ class FlowAggregator:
         rerror_rate = sum(r[4] for r in same_host) / count if count else is_rerror
         same_srv_rate = (sum(1 for r in same_host if r[2] == service) / count) if count else 1.0
         diff_srv_rate = 1.0 - same_srv_rate
+
         srv_serror_rate = sum(r[3] for r in same_srv) / srv_count if srv_count else is_serror
         srv_rerror_rate = sum(r[4] for r in same_srv) / srv_count if srv_count else is_rerror
         srv_diff_host_rate = (sum(1 for r in same_srv if r[1] != dst_ip) / srv_count) if srv_count else 0.0
@@ -390,7 +313,7 @@ class FlowAggregator:
             sum(h[3] for h in dst_host_same_srv) / dst_host_srv_count if dst_host_srv_count else 0.0
         )
 
-        record = {
+        return {
             "src_ip": src_ip,
             "dst_ip": dst_ip,
             "src_port": src_port,
@@ -426,10 +349,9 @@ class FlowAggregator:
             "dst_host_rerror_rate": round(dst_host_rerror_rate, 4),
             "dst_host_srv_rerror_rate": round(dst_host_srv_rerror_rate, 4),
         }
-        record.update(_compute_cicids_features(flow, dst_port))
-        return record
 
     def _check_syn_pileup(self, dst_ip: str, now: float) -> Optional[Dict[str, Any]]:
+        """Detects unanswered SYN pileups to a destination host BEFORE idle timeouts expire."""
         last_ts = self._last_syn_alert.get(dst_ip)
         if last_ts is not None and (now - last_ts) < self.syn_alert_cooldown:
             return None
@@ -481,31 +403,15 @@ class FlowAggregator:
             "dst_host_srv_serror_rate": 1.0,
             "dst_host_rerror_rate": 0.0,
             "dst_host_srv_rerror_rate": 0.0,
-            # CICIDS2017 feature equivalents for SYN flood burst
-            "Destination Port": float(dst_port),
-            "Flow Duration": 1000.0,
-            "Total Fwd Packets": float(syn_count),
-            "Total Backward Packets": 0.0,
-            "Total Length of Fwd Packets": 0.0,
-            "Total Length of Bwd Packets": 0.0,
-            "Fwd Packet Length Max": 0.0,
-            "Fwd Packet Length Min": 0.0,
-            "Fwd Packet Length Mean": 0.0,
-            "Fwd Packet Length Std": 0.0,
-            "Bwd Packet Length Max": 0.0,
-            "Bwd Packet Length Min": 0.0,
-            "Bwd Packet Length Mean": 0.0,
-            "Bwd Packet Length Std": 0.0,
-            "Flow Bytes/s": 0.0,
-            "Flow Packets/s": float(syn_count * 1000),
-            "Flow IAT Mean": 50.0,
-            "Flow IAT Std": 0.0,
-            "Flow IAT Max": 50.0,
-            "Flow IAT Min": 0.0,
-            "Average Packet Size": 0.0,
         }
 
     def process_header(self, hdr: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Updates flow state from one packet header.
+
+        Returns a completed flow dict when the connection closes (FIN/FIN, RST) or hits
+        active_timeout; returns None while open or when ignoring trailing packets of closed flows.
+        Evicted flows and SYN-pileup alerts are queued in `_pending_emitted` (`pop_pending_flows()`).
+        """
         src_ip = hdr["src_ip"]
         dst_ip = hdr["dst_ip"]
         src_port = int(hdr["src_port"])
@@ -519,27 +425,19 @@ class FlowAggregator:
         protocol = hdr["protocol"]
         tcp_flags = hdr.get("tcp_flags", "")
         pkt_len = int(hdr.get("pkt_len", 0))
-        # Match CICFlowMeter: transport-layer payload bytes when provided; otherwise derive from pkt_len
-        if "payload_len" in hdr and hdr["payload_len"] is not None:
-            payload_len = max(0, int(hdr["payload_len"]))
-        elif protocol == "tcp":
-            # Strip typical IPv4 (20B) + TCP (20B) / Ethernet framing fallback when only pkt_len is given
-            payload_len = 0 if pkt_len <= 66 else max(0, pkt_len - 54)
-        elif protocol == "udp":
-            payload_len = max(0, pkt_len - 42) if pkt_len > 42 else pkt_len
-        else:
-            payload_len = pkt_len
 
         self._prune_recently_closed(now)
         key = _canonical_key(src_ip, src_port, dst_ip, dst_port, protocol)
         is_fresh_syn = (protocol == "tcp" and "S" in tcp_flags and "A" not in tcp_flags)
 
+        # Ignore trailing ACKs / retransmits / late FINs on recently closed connections!
         if key not in self.active_flows and key in self.recently_closed:
             closed_ts = self.recently_closed[key]
             if (now - closed_ts) < self.closed_cooldown and not is_fresh_syn:
                 self.ghost_packets_ignored += 1
                 self.packets_ignored += 1
                 return None
+            # Fresh SYN (or expired cooldown) clears the tombstone
             self.recently_closed.pop(key, None)
 
         self.packets_seen += 1
@@ -548,10 +446,9 @@ class FlowAggregator:
             flow = self.active_flows[key]
             self.active_flows.move_to_end(key)
             is_initiator = (src_ip == flow["init_src_ip"] and src_port == flow["init_src_port"])
-            iat_us = max(0.0, (now - flow["last_seen"]) * 1_000_000.0)
-            flow["iat"].add(iat_us)
             flow["last_seen"] = max(flow["last_seen"], now)
         else:
+            # Never silently drop evicted flows during heavy floods — queue them for classification!
             if len(self.active_flows) >= self.max_active_flows:
                 evicted_key, evicted = self.active_flows.popitem(last=False)
                 self.flows_evicted += 1
@@ -569,15 +466,6 @@ class FlowAggregator:
                 "src_bytes": 0,
                 "dst_bytes": 0,
                 "packet_count": 0,
-                "fwd_len": _RunningStats(),
-                "bwd_len": _RunningStats(),
-                "iat": _RunningStats(),
-                "fin_count": 0,
-                "syn_count": 0,
-                "rst_count": 0,
-                "psh_count": 0,
-                "ack_count": 0,
-                "urg_count": 0,
                 "flags_seen": set(),
                 "fin_from_init": False,
                 "fin_from_resp": False,
@@ -591,39 +479,28 @@ class FlowAggregator:
         flow["packet_count"] += 1
         if is_initiator:
             flow["src_bytes"] += pkt_len
-            flow["fwd_len"].add(float(payload_len))
         else:
             flow["dst_bytes"] += pkt_len
-            flow["bwd_len"].add(float(payload_len))
 
         if hdr.get("wrong_fragment"):
             flow["wrong_fragment"] = 1
         if hdr.get("urgent"):
             flow["urgent"] = 1
 
+        for ch in tcp_flags:
+            flow["flags_seen"].add(ch)
         if "F" in tcp_flags:
-            flow["fin_count"] += 1
             if is_initiator:
                 flow["fin_from_init"] = True
             else:
                 flow["fin_from_resp"] = True
-        if "S" in tcp_flags:
-            flow["syn_count"] += 1
         if "R" in tcp_flags:
-            flow["rst_count"] += 1
             if is_initiator:
                 flow["rst_by_initiator"] = True
             else:
                 flow["rst_by_responder"] = True
-        if "P" in tcp_flags:
-            flow["psh_count"] += 1
-        if "A" in tcp_flags:
-            flow["ack_count"] += 1
-        if "U" in tcp_flags:
-            flow["urg_count"] += 1
-        for ch in tcp_flags:
-            flow["flags_seen"].add(ch)
 
+        # Early SYN-pileup detection (before even syn_timeout expires)
         if is_fresh_syn and _is_unanswered_syn(flow):
             syn_alert = self._check_syn_pileup(dst_ip, now)
             if syn_alert is not None:
@@ -647,6 +524,7 @@ class FlowAggregator:
         return None
 
     def flush_expired(self, now: Optional[float] = None) -> List[Dict[str, Any]]:
+        """Emits queued evictions/SYN-flood alerts plus idle, unanswered-SYN, and active timed-out flows."""
         ts = now if now is not None else time.time()
         self._prune_recently_closed(ts)
         emitted: List[Dict[str, Any]] = self.pop_pending_flows()
@@ -668,6 +546,7 @@ class FlowAggregator:
         return emitted
 
     def flush_all(self, now: Optional[float] = None) -> List[Dict[str, Any]]:
+        """Emits every queued eviction and remaining active flow."""
         ts = now if now is not None else time.time()
         emitted: List[Dict[str, Any]] = self.pop_pending_flows()
         while self.active_flows:
@@ -676,6 +555,7 @@ class FlowAggregator:
         return emitted
 
     def extract_from_pcap(self, pcap_path: str) -> List[Dict[str, Any]]:
+        """Offline PCAP flow extraction using the EXACT same logic as live capture."""
         from scapy.all import PcapReader
 
         self.reset()

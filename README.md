@@ -20,9 +20,9 @@
 **Real-Time Network Intrusion Detection System (RNIDS)** is an end-to-end **real-time prototype** combining machine learning and deep learning to monitor network flows, classify signature attacks (DoS, Probe, R2L, U2R), and flag unknown anomalies in real time.
 
 > [!NOTE]
-> **Real CICIDS2017 Live Model (`cicids2017_live_21`):** The live supervised classifier (`xgboost_cicids2017`) and Deep Autoencoder are trained on all **8 official CICIDS2017 ISCX CSV files** (`807,646` sampled/attack flows: `250,000` real `BENIGN` + all `557,646` real attack flows) using the **21 exact flow features** computed identically by `FlowAggregator`. **Zero synthetic/made-up normal rows** are used for Autoencoder training or calibration. The cloud demo on Render still runs synthetic traffic generation (`SIMULATION_MODE=true`), clearly labeled as simulated.
+> **Prototype Status:** The supervised classifier is still trained on NSL-KDD (`flow_observable_28`), which does not represent modern encrypted traffic. The Autoencoder is calibrated on `KDDTrain+` normal traffic plus synthetic modern HTTPS/large-download baselines (`training/calibrate_normal_traffic.py`). Treat RNIDS as a **real-time prototype**, not a production-reliable detector, until retrained on CICIDS2017 or your own recorded normal-browsing PCAP (`--pcap`).
 
-Built as a final-year **B.Tech (Artificial Intelligence & Machine Learning)** capstone project, RNIDS combines an **XGBoost Classifier (`xgboost_cicids2017`)** for known attack signature matching with a **Deep Autoencoder Neural Network** for zero-day reconstruction error anomaly detection. 
+Built as a final-year **B.Tech (Artificial Intelligence & Machine Learning)** capstone project, RNIDS combines a **Random Forest Classifier** for known attack signature matching with a **Deep Autoencoder Neural Network** for zero-day reconstruction error anomaly detection. 
 
 It provides a production-grade FastAPI REST API, a live packet sniffer with automatic simulation fallback, SQLAlchemy database storage, JWT authentication, and a responsive React frontend dashboard featuring real-time telemetry, threat timelines, alert management, and downloadable reports.
 
@@ -85,13 +85,13 @@ It provides a production-grade FastAPI REST API, a live packet sniffer with auto
 ## ✨ Key Features
 
 1. **Hybrid ML Detection Architecture**:
-   - **Supervised Classifier (`xgboost_cicids2017`)**: Multi-class classification for known attack categories (`DoS`, `Probe`, `R2L`, `U2R`, `normal`) trained on real CICIDS2017 CSVs with `log1p` scaling on 16 skewed features + `StandardScaler` fit strictly on the 70% training split and sqrt-balanced sample weights.
-   - **Deep Autoencoder**: Unsupervised neural network trained strictly on `175,000` real CICIDS2017 `BENIGN` training flows (`21` live-observable features) to detect novel anomalies via reconstruction Mean Squared Error (MSE), with the threshold (`0.059652`) chosen at the **99th percentile of real `BENIGN` validation flows** (never the test set, never synthetic normal rows).
+   - **Supervised Classifier (XGBoost / Random Forest)**: Multi-class classification for known attack categories (`DoS`, `Probe`, `R2L`, `U2R`, `normal`) trained with `log1p` byte/duration scaling and One-Hot Encoding fit strictly on the training split. Model selection compares Random Forest baseline, class-weighted RF, RF + SMOTE (train split only), and weighted XGBoost on a held-out validation split. See **Verified Evaluation Results** below for exact test scores.
+   - **Deep Autoencoder**: Unsupervised neural network trained strictly on normal traffic (`122` encoded features) to detect novel anomalies via reconstruction Mean Squared Error (MSE), with the threshold chosen on a held-out validation set (never the test set).
 2. **Connection-Level Dual-Mode Capture & Batched Queue**:
-   - **Shared `FlowAggregator` (`app/packet_capture/flow_aggregator.py`)**: Judges **completed/expired connections** (closed via `FIN+FIN`, `RST`, idle timeout, or active timeout), NOT individual packets or half-open handshakes. Computes exact **transport-layer payload byte statistics**, packet counts, flow duration, rates, and inter-arrival times (`O(1)` Welford accumulators) matching `CICIDS2017` (`cicids2017_live_21`).
+   - **Shared `FlowAggregator` (`app/packet_capture/flow_aggregator.py`)**: Judges **completed/expired connections** (closed via `FIN+FIN`, `RST`, idle timeout, or active timeout), NOT individual packets or half-open handshakes. Counts **completed connections** (not packets) in the rolling 2-second window and 100-connection per-host window.
    - **High-Throughput Queue & Batching (`app/packet_capture/sniffer.py`)**: Scapy capture callback ignores loopback API/dashboard traffic (`8000`, `5173` via BPF + Python filter) and pushes headers into a bounded `queue.Queue`. A background worker runs vectorized `pipeline.predict_batch()` + single DB commit per batch — measured on CPU at **`1.62 ms/flow` (`618.9 flows/sec`, `77.1×` faster than `124.54 ms/flow` single-flow inference)** at batch size 96 (`2.79 ms/flow`, `44.6×` faster at batch size 32).
-   - **Real-Time Traffic Simulator**: Generates CICIDS2017-compatible synthetic flows for zero-permission demos on Windows/Linux/cloud hosts. Clearly labeled as simulated in the UI and **never** used for training or Autoencoder calibration.
-   - **Real PCAP Calibration (`training/calibrate_normal_traffic.py`)**: Strictly requires `--pcap <real_normal.pcap>` (synthetic normal generation removed) to calibrate the Autoencoder on your own recorded normal network traffic.
+   - **Real-Time Traffic Simulator**: Generates NSL-KDD-matched flows for zero-permission demos on Windows/Linux/cloud hosts. Clearly labeled as simulated in the UI.
+   - **CICIDS2017 Ready (`training/train_cicids2017.py`)**: Supports both PCAP extraction (reusing the exact same `FlowAggregator.extract_from_pcap`) and CICIDS2017 CSV training once the dataset is downloaded locally.
 3. **Dynamic Risk Assessment (0–100 Scale)**:
    - Adds ML confidence weight **only for attack/anomaly classes** so high-confidence normal traffic (even on SSH/DNS/HTTPS ports) stays `Low` and never raises false alerts.
 4. **JWT Authentication & Role-Based Access Control (RBAC)**:
@@ -106,62 +106,58 @@ It provides a production-grade FastAPI REST API, a live packet sniffer with auto
 
 ---
 
-## 📊 Verified Evaluation Results (Real Official CICIDS2017 ISCX CSVs)
+## 📊 Verified Evaluation Results (NSL-KDD `KDDTrain+` / `KDDTest+`)
 
-**Dataset:** All 8 official CICIDS2017 ISCX CSV files (`Monday–Friday`, downloaded from ungated Hugging Face mirror `c01dsnap/CIC-IDS2017` — not committed to Git). Stratified **70% / 15% / 15%** split across `807,646` flows (`250,000` real `BENIGN` + all `557,646` real attack flows: `380,699` DoS/DDoS/Heartbleed, `158,930` PortScan, `16,015` Patator/WebAttack, `2,002` Bot/Infiltration):
-- **Train:** `565,352` flows | **Validation:** `121,147` flows | **Holdout Test:** `121,147` flows
+**Feature Schema (`flow_observable_28`):** Uses ONLY the **28 live-observable flow features** (excluding the 13 unobservable host/login content features such as `logged_in`, `hot`, `num_failed_logins`, and `root_shell`) so training and live capture match 1-to-1. Preprocessing: `log1p(duration, src_bytes, dst_bytes)` + `StandardScaler` + `OneHotEncoder(handle_unknown="ignore")`, fit strictly on the 80% training split (`100,778` rows → **`109` encoded features**). Model and threshold selection use the 20% validation split (`25,195` rows); `KDDTest+` (`22,544` rows) is kept untouched until final reporting.
 
-**Feature Schema (`cicids2017_live_21`):** Uses the **21 exact CICFlowMeter payload/duration/rate/IAT/port features** computed identically by the live `FlowAggregator` (with `O(1)` Welford accumulators and transport-layer `payload_len`). The 6 binary `*_Flag Count` columns (`FIN`, `SYN`, `RST`, `PSH`, `ACK`, `URG`) are **intentionally excluded** because CICFlowMeter's original CICIDS2017 CSV export has a well-known flag-recording quirk (e.g., on `Monday-WorkingHours`: `PSH=1, ACK=0` appears `131,667` times vs `PSH=1, ACK=1` only `13` times, and `FIN=1, SYN=1` appears `0` times), which mismatches standard bidirectional TCP flow tracking. Preprocessing applies `log1p` to skewed byte/duration/rate/IAT columns + `StandardScaler` fit strictly on the training split.
+### Classifier Comparison on `KDDTest+`
 
-### XGBoost Holdout Test Performance (`121,147` flows)
+| Model | Val Macro-F1 | Test Accuracy | Test Weighted F1 | Test Macro F1 | R2L Recall | U2R Recall |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `rf_baseline` | 0.9318 | 76.52% | 0.7286 | 0.5179 | 9.26% | 2.50% |
+| `rf_class_weight` | 0.9095 | 75.00% | 0.7118 | 0.5037 | 7.26% | 2.50% |
+| `rf_smote` (train only) | 0.9622 | 76.49% | 0.7329 | 0.5395 | 12.27% | 5.50% |
+| **`xgboost_weighted` (selected)** | **0.9708** | **79.15%** | **0.7611** | **0.5761** | **14.34%** | **8.50%** |
 
-**Overall:** Accuracy **`99.59%`** | Weighted F1 **`0.9961`** | Macro F1 **`0.9410`**
+> Rare classes (`R2L`, `U2R`) remain challenging on NSL-KDD `KDDTest+` due to severe class imbalance and novel test attack subtypes not present in `KDDTrain+`.
 
-| Class (CICIDS2017 Mapping) | Precision | Recall | F1-Score | Test Support |
-| :--- | :---: | :---: | :---: | :---: |
-| **`dos`** (DoS, DDoS, Heartbleed) | 99.79% | 99.87% | **0.9983** | 57,105 |
-| **`normal`** (`BENIGN`) | 99.71% | 98.99% | **0.9935** | 37,500 |
-| **`probe`** (`PortScan`) | 99.91% | 99.98% | **0.9995** | 23,840 |
-| **`r2l`** (FTP/SSH-Patator, Web Attacks) | 97.43% | 99.33% | **0.9837** | 2,402 |
-| **`u2r`** (Bot, Infiltration) | 60.35% | 92.33% | **0.7299** | 300 |
+### Autoencoder & Hybrid Pipeline on `KDDTest+`
 
-> **Honest class caveat:** `u2r` (Bot/Infiltration) has lower precision (`60.35%`) because it has only `2,002` total flows (`300` in test) and overlaps with normal HTTP/TLS flows on common ports.
-
-### Autoencoder & Hybrid Pipeline on Holdout Test Set
-
-Live rare-class probability overrides are **disabled** (`class_thresholds = {}`). The Autoencoder was trained strictly on **`175,000` real CICIDS2017 `BENIGN` training flows** (zero synthetic normal rows) with threshold **`0.059652`** selected at the **99th percentile of real `BENIGN` validation flows**.
+Live rare-class probability overrides (`r2l`/`u2r`) are **disabled** (`class_thresholds = {}`) because low thresholds caused normal HTTPS/HTTP flows to be misclassified as `U2R`/`R2L`. The Autoencoder was recalibrated on `KDDTrain+` normal flows + modern normal HTTPS/HTTP/DNS flows including large downloads (`100 KB – 50 MB`) using `training/calibrate_normal_traffic.py` (threshold `0.013221` chosen on held-out validation normal traffic).
 
 | Pipeline | Metric | Value |
 | :--- | :--- | :---: |
-| **Autoencoder** (threshold `0.059652`, real val `BENIGN`) | Test ROC-AUC | **0.9133** |
-| **Autoencoder** (binary anomaly detection) | Test Recall / Precision / FPR | 26.08% / 98.39% / **0.95%** |
-| **Hybrid (`xgboost_cicids2017` + Autoencoder)** | Binary Accuracy | **99.30%** |
-| **Hybrid (`xgboost_cicids2017` + Autoencoder)** | Binary Precision / Recall / F1 | **99.12% / 99.87% / 0.9950** (FPR **1.97%**) |
+| **Autoencoder** (threshold `0.013221`, val normal) | Test ROC-AUC | **0.9598** |
+| **Autoencoder** (binary anomaly detection) | Test Recall / Precision / FPR | 83.49% / 92.48% / 8.97% |
+| **Hybrid (`xgboost_weighted` + Autoencoder, NO rare-class override)** | Binary Accuracy | **89.37%** |
+| **Hybrid (`xgboost_weighted` + Autoencoder, NO rare-class override)** | Binary Precision / Recall / F1 | 92.72% / 88.26% / **0.9044** (FPR 9.16%) |
+| **Normal `KDDTest+` false `U2R` / `R2L` labels** | False alarms (`9,711` normal) | **3 `U2R` (0.03%) / 2 `R2L` (0.02%)** |
+| **Simulated Zero-Day Packet Check** | MSE vs Threshold | `0.06757` > `0.013221` (**Detected**) |
 
-### Modern Normal Protocol Checks (via Live `FlowAggregator`)
+### Modern Normal Traffic Checks (via `FlowAggregator`)
 
-Replayed as realistic Ethernet TCP/UDP packet sequences (zero-payload handshake/FIN, `MSS <= 1460` segments, exact DNS/NTP UDP payloads) through `FlowAggregator` into the live `cicids2017_live_21` model:
+| Flow | Verdict | AE MSE vs Threshold (`0.013221`) |
+| :--- | :---: | :---: |
+| HTTPS browse (small) | **`normal`** | `0.00142` |
+| HTTPS download (`1.4 MB`) | **`normal`** | `0.00150` |
+| HTTPS download (`15 MB`) | **`normal`** | `0.00158` |
+| HTTPS download (`50 MB`) | **`normal`** | `0.00163` |
+| HTTP single isolated web flow | `Zero-Day Anomaly` | `0.02213` *(known NSL-KDD shift)* |
 
-| Protocol Flow | Hybrid Verdict | XGBoost Pred | AE MSE vs Threshold (`0.05965`) |
-| :--- | :---: | :---: | :---: |
-| **HTTPS browse (`TCP 443`)** | **`normal`** | `normal` (100.0%) | `0.01373` |
-| **HTTP web (`TCP 80`)** | **`normal`** | `normal` (99.6%) | `0.03019` |
-| **SSH interactive (`TCP 22`)** | **`normal`** | `normal` (88.6%) | `0.01800` |
-| **DNS query (`UDP 53`)** | **`normal`** | `normal` (100.0%) | `0.00051` |
-| **NTP sync (`UDP 123`)** | **`normal`** | `normal` (100.0%) | `0.00149` |
-| HTTPS download `1.4 MB` *(uniform replay)* | `Zero-Day Anomaly` | `normal` (99.7%) | `0.15354` |
-| HTTPS download `15 MB` *(uniform replay)* | `Zero-Day Anomaly` | `normal` (99.8%) | `0.32617` |
-| HTTPS download `50 MB` *(uniform replay)* | `Zero-Day Anomaly` | `normal` (99.8%) | `0.46683` |
-
-On **real** `Monday-WorkingHours` `BENIGN` large downloads:
-- **`≥ 1 MB` (`415` flows):** **93.5%** pass the strict Autoencoder (`median=0.0169`, `p90=0.0386` vs `0.05965`).
-- **`≥ 10 MB` (`26` flows):** `53.8%` are flagged as anomalies (`median=0.0675`) simply because CICIDS2017 contains only `26` `≥ 10 MB` flows out of `529,918`.
-
-To calibrate the Autoencoder on your own real recorded normal network traffic:
+To calibrate on your own real network traffic:
 
 ```bash
 python training/calibrate_normal_traffic.py --pcap path/to/your_normal_browsing.pcap
 ```
+
+### Leave-One-Attack-Family-Out (Zero-Day) Evaluation
+
+Each attack family below was completely excluded from training (`KDDTrain+`) before testing detection rate on `KDDTest+`:
+
+| Held-Out Family | Autoencoder Detection Rate | Hybrid Detection Rate |
+| :--- | :---: | :---: |
+| **`probe`** | 89.5% | **89.5%** |
+| **`u2r`** | 78.0% | **80.0%** |
 
 ### Inference Throughput Benchmark (CPU, 96 Completed Flows)
 
@@ -171,7 +167,7 @@ python training/calibrate_normal_traffic.py --pcap path/to/your_normal_browsing.
 | Batched (`predict_batch`, `batch_size=32`) | 2.79 ms | 358.2 flows/sec | **44.6×** |
 | Batched (`predict_batch`, `batch_size=96`) | 1.62 ms | 618.9 flows/sec | **77.1×** |
 
-*(All CICIDS2017 metrics above are generated directly by `python training/train_cicids2017.py` and saved to `reports/metrics_summary.json`.)*
+*(All values are generated directly by `python training/train_models.py` and saved to `reports/metrics_summary.json`.)*
 
 ---
 
@@ -341,14 +337,15 @@ Screenshots of the live dashboard can be saved under `docs/screenshots/` and emb
 
 ## 🎓 Known Limitations & Interview Talking Points
 
-1. **Why Real CICIDS2017 + Shared `FlowAggregator`?**
-   - Earlier versions used NSL-KDD (1999 dataset), which flagged normal HTTPS, SSH, and NTP flows because those protocols were rare or mostly attacks in `KDDTrain+`. Retraining on the 8 official CICIDS2017 CSVs (`807,646` flows) with exact payload-byte flow stats (`cicids2017_live_21`) raises holdout accuracy to **`99.59%`** (`0.9961` W-F1, `0.9410` M-F1) and makes **HTTPS, HTTP, SSH, DNS, and NTP** all classify as `normal`.
-   - The 6 binary `*_Flag Count` columns from CICIDS2017 are excluded because CICFlowMeter's original CSV export records them inconsistently with standard TCP state tracking (`PSH=1, ACK=0` on 131k+ benign flows vs `PSH=1, ACK=1` on 13).
-2. **Remaining Honest Limitations**
-   - **`u2r` (Bot/Infiltration) precision (`60.35%`)** is lower than other classes because it has only `2,002` total flows (`300` test support).
-   - **Very large downloads (`≥ 10 MB`)**: XGBoost classifies them as `normal` (`99.7%–99.8%`), while the strict 99th-percentile Autoencoder (`0.059652`) can flag rare `10,000+`-packet tail flows (even `53.8%` of the 26 real `≥ 10 MB` flows in `Monday-WorkingHours` trigger it; `93.5%` of real `≥ 1 MB` flows pass cleanly).
-   - **Synthetic simulation vs live capture**: Cloud deployment (`Render`) runs `SIMULATION_MODE=true`; live Scapy capture requires admin/root + Npcap/libpcap. `LivePacketSniffer.start()` verifies the thread initializes and stays alive without error before reporting success.
+1. **Why Hybrid ML?**
+   - The supervised classifier (`xgboost_weighted`, selected over Random Forest variants via validation Macro-F1; stored under the `classifier` key in `reports/metrics_summary.json`) achieves `79.14%` multi-class accuracy on the challenging `KDDTest+` split while identifying known attack signatures (`DoS`, `Probe`, `R2L`, `U2R`).
+   - The Deep Autoencoder learns normal traffic reconstruction and flags novel anomalies (`ROC-AUC 0.9619`, catching `70.1%` of held-out `probe` and `89.5%` of held-out `u2r` attacks). Combined, the hybrid pipeline achieves `88.84%` binary threat accuracy (`0.8986` F1).
+2. **Rare Attack Recall Limitation (Be Honest About This!)**
+   - Without low-threshold overrides (which were removed because they misclassified normal HTTPS/HTTP as `U2R`/`R2L`), the supervised classifier alone detects only **`14.34%` of `R2L`** and **`8.50%` of `U2R`** on `KDDTest+`. This is a well-known NSL-KDD limitation caused by extreme class imbalance (only 52 `U2R` rows in `KDDTrain+`) and unseen test attack subtypes.
+   - The Autoencoder helps offset novel attacks (catching `89.5%` of held-out `probe` and `80.0%` of held-out `u2r` in leave-one-family-out evaluation), lifting overall hybrid binary F1 to **`0.9044`** (`89.37%` accuracy, `9.16%` FPR).
    - **Alert Grouping:** Port scans group by `(src_ip, dst_ip, attack_type)` and distributed DoS/SYN floods group by `("*", dst_ip, attack_type)` (ignoring source IP) over a 60s window so 300- or 1,000-source floods create 1 grouped alert instead of flooding the dashboard.
+   - **Live Capture Verification:** `LivePacketSniffer.start()` verifies the Scapy thread initializes and stays alive without error before reporting success (no false success when libpcap/Npcap is missing).
+   - Future work: train on CICIDS2017 PCAPs via `training/train_cicids2017.py` once downloaded locally.
 3. **Authentication, Password Rotation, RBAC & CORS Hardening**
    - `SECRET_KEY`, `ADMIN_PASSWORD`, and `ANALYST_PASSWORD` are loaded strictly from environment variables (no hardcoded secrets or pre-filled login forms).
    - If an existing database still has the legacy insecure `admin123` / `analyst123` password, startup automatically rotates it when `ADMIN_PASSWORD` / `ANALYST_PASSWORD` is provided (or logs a `CRITICAL` security warning if unset).

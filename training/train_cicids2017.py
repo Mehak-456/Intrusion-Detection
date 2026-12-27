@@ -229,7 +229,7 @@ def train_cicids2017(csv_dir: str, out_dir: str) -> None:
     joblib.dump(scaler, os.path.join(out_dir, "scaler.pkl"))
     joblib.dump({
         "encoding_mode": "numeric_log1p",
-        "schema_name": "cicids2017_live_21",
+        "schema_name": "cicids2017_live_20",
         "target": target_encoder,
         "numeric_features": list(CICIDS_LIVE_FEATURES),
         "categorical_features": [],
@@ -335,8 +335,8 @@ def train_cicids2017(csv_dir: str, out_dir: str) -> None:
 
     report = {
         "dataset": "CICIDS2017 (Official 8-file ISCX CSVs via Hugging Face mirror c01dsnap/CIC-IDS2017)",
-        "feature_schema": "cicids2017_live_21",
-        "preprocessing": "21 exact CICFlowMeter payload/duration/rate/IAT/port features computed identically in FlowAggregator (6 buggy CICFlowMeter binary flag columns excluded) + log1p(skewed cols) + StandardScaler (fit on train split only)",
+        "feature_schema": "cicids2017_live_20",
+        "preprocessing": "20 exact CICFlowMeter payload/duration/rate/IAT/port features verified against original Monday-WorkingHours.pcap (6 buggy flag columns + Average Packet Size double-count bug excluded) + log1p(skewed cols) + StandardScaler (fit on train split only)",
         "total_train_samples": int(len(X_train)),
         "total_val_samples": int(len(X_val)),
         "total_test_samples": int(len(X_test)),

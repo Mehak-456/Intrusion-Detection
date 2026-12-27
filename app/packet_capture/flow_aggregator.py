@@ -391,6 +391,7 @@ class FlowAggregator:
         )
 
         record = {
+            "timestamp": round(now, 6),
             "src_ip": src_ip,
             "dst_ip": dst_ip,
             "src_port": src_port,
@@ -447,6 +448,7 @@ class FlowAggregator:
         dst_port = sample["init_dst_port"]
         service = SERVICE_MAP.get(dst_port, "private" if dst_port > 1024 else "other")
         return {
+            "timestamp": round(now, 6),
             "src_ip": sample["init_src_ip"],
             "dst_ip": dst_ip,
             "src_port": sample["init_src_port"],

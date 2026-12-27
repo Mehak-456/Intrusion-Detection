@@ -45,11 +45,10 @@ CATEGORICAL_FEATURES = ["protocol_type", "service", "flag"]
 NUMERIC_FEATURES = [f for f in FLOW_OBSERVABLE_FEATURES if f not in CATEGORICAL_FEATURES]
 LOG_TRANSFORM_FEATURES = ["duration", "src_bytes", "dst_bytes"]
 
-# 21 exact CICIDS2017 / CICFlowMeter flow features computed identically in FlowAggregator.
-# The 6 binary `*_Flag Count` columns are intentionally excluded because CICFlowMeter's
-# original CICIDS2017 CSV export has a well-known flag-recording quirk (e.g., PSH=1,ACK=0
-# on 131k+ Monday benign flows vs PSH=1,ACK=1 on 13; FIN=1,SYN=1 on 0) that does not
-# match standard bidirectional TCP flow state tracking.
+# 20 exact CICIDS2017 / CICFlowMeter flow features computed identically in FlowAggregator.
+# Excluded due to verified CICFlowMeter export bugs against original Monday-WorkingHours.pcap:
+# - 6 binary `*_Flag Count` columns (PSH=1,ACK=0 on 131k+ benign flows vs PSH=1,ACK=1 on 13).
+# - `Average Packet Size` (double-counts the first packet payload length: 13.75% median UDP error).
 CICIDS_LIVE_FEATURES = [
     "Destination Port",
     "Flow Duration",
@@ -71,7 +70,6 @@ CICIDS_LIVE_FEATURES = [
     "Flow IAT Std",
     "Flow IAT Max",
     "Flow IAT Min",
-    "Average Packet Size",
 ]
 
 CICIDS_LOG_FEATURES = [
@@ -90,7 +88,6 @@ CICIDS_LOG_FEATURES = [
     "Flow IAT Std",
     "Flow IAT Max",
     "Flow IAT Min",
-    "Average Packet Size",
 ]
 
 # Attack category mappings
@@ -233,7 +230,7 @@ class DataPreprocessor:
                 self.numeric_features = encoders.get("numeric_features", list(CICIDS_LIVE_FEATURES))
                 self.categorical_features = []
                 self.log_features = encoders.get("log_features", list(CICIDS_LOG_FEATURES))
-                self.schema_name = encoders.get("schema_name", "cicids2017_live_21")
+                self.schema_name = encoders.get("schema_name", "cicids2017_live_20")
                 self.raw_feature_names = list(self.numeric_features)
                 self.label_encoders = {}
             elif encoders.get("encoding_mode") == "onehot_log1p" and "ohe" in encoders:

@@ -166,18 +166,20 @@ To calibrate the Autoencoder on your own real recorded normal network traffic:
 python training/calibrate_normal_traffic.py --pcap path/to/your_normal_browsing.pcap
 ```
 
-### Original PCAP vs Official `CICFlowMeter` CSV Audit (`training/compare_pcap_vs_csv.py`)
+### End-to-End Replay & Real PCAP Audit (`cicids2017_live_20` + Behavioral Detectors)
 
-Tested on a genuine **15.1 MB prefix** of the original `Monday-WorkingHours.pcap` (`24,582` real packets, `1,492` flows) matched strictly by canonical 5-tuple + exact packet count + duration (`<=5%` or `50µs`) against the official `Monday_traffic_labels.parquet` (`529,918` rows):
+Combines the real CICIDS2017 XGBoost model (`20` exact features verified against original `Monday-WorkingHours.pcap`, excluding the 6 buggy binary flag columns and buggy `Average Packet Size`) with protocol-level sliding-window detectors (`app/services/behavioral_rules.py`) and an informational-only Autoencoder (`"Unusual Traffic"`, no alert raised, trained strictly on `175,000` real `BENIGN` flows):
 
-- **Matched TCP flows (`n = 25`):** `Flow Duration`, `Total Fwd/Bwd Packets`, `Total Length of Fwd`, `Fwd Min/Max`, `Bwd Min`, and `Flow IAT Mean` are **100.0% exact (`0.00%` median error)**. `Total Length of Bwd` is `76.0%` exact (`100.0%` within 5%); `Bwd Max` is `80.0%` exact.
-- **Matched UDP flows (`n = 1,181`):** Packet counts are **100.0% exact**; byte lengths are **`98.8–99.3%` exact**; duration/IAT are **`97.3–97.5%` exact**.
-- **Two confirmed `CICFlowMeter` quirks that hurt generalization:**
-  1. **`Average Packet Size` bug:** `1.1%` exact on UDP (`13.75%` median relative error) because `CICFlowMeter` double-counts the first packet's payload length in that average (e.g., NTP `51.00` vs true `48.00`).
-  2. **6-byte Ethernet padding + LAN RTT shortcut on `PortScan`:** Real `Friday-PortScan` CSVs (`158,930` rows) have `Bwd Packet Length Min = Max = 6.0` (6-byte Ethernet trailer padding on 60-byte `RST+ACK` replies) and median `Flow Duration = 47 µs`, which became XGBoost's #1 feature (`25.15%` importance). In our replay tests:
-     - `S → RA` at `47 µs` with `6B` padding: **`PROBE` (`100.0%`)**
-     - `SYN flood pileup`: **`DOS` (`98.9%`)**
-     - `S → RA` at `1 ms` (WAN RTT) on ports `20–59`: **missed (`normal`)** — clear evidence of lab-capture overfitting; do **not** claim 99% live accuracy.
+| Test Case | Measured Result |
+| :--- | :--- |
+| Normal web (`HTTPS 443`, `HTTP 80`, `SSH 22`, `DNS 53`, `NTP 123`) | All **`normal`** (`0` alerts, `0` Unusual Traffic) |
+| Large HTTPS downloads (`1.4 MB`, `15 MB`, `50 MB`) | XGBoost **`normal` (`99.6%`)**, AE `"Unusual Traffic"` (`0` alerts) |
+| **200-port scan** (`1 ms` WAN RTT, unpadded `payload_len=0`) | **`186/200` `PROBE`** (`1` grouped alert; first `14` fill window) |
+| **SYN flood** (`300` spoofed sources) | **`282/301` `DOS`** (`1` grouped alert; first `19` fill window) |
+| **SSH brute force** (`15` rapid port-22 connections) | **`15/15` `R2L`** (`1` grouped alert) |
+| **Real `Monday-WorkingHours.pcap` slice** (`1,492` flows) | **`1,365` `normal` (`91.5%`)**, `124` `"Unusual Traffic"` (`0` alerts), **`3` alerts (`0.20%`)** |
+
+> **Do not claim 99% live accuracy on a resume:** Offline CSV holdout scores (`99.59%` XGBoost, `0.9971` hybrid binary F1) reflect clean lab splits. Live detection relies on both the CICIDS2017 classifier and behavioral connection-window rules (`PROBE`/`DOS`/`R2L`), while the Autoencoder remains informational (`"Unusual Traffic"`) until real-world false alarms drop further.
 
 ### Inference Throughput Benchmark (CPU, 96 Completed Flows)
 

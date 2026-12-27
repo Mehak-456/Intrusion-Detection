@@ -1,36 +1,36 @@
 {
   "dataset": "CICIDS2017 (Official 8-file ISCX CSVs via Hugging Face mirror c01dsnap/CIC-IDS2017)",
-  "feature_schema": "cicids2017_live_21",
-  "preprocessing": "21 exact CICFlowMeter payload/duration/rate/IAT/port features computed identically in FlowAggregator (6 buggy CICFlowMeter binary flag columns excluded) + log1p(skewed cols) + StandardScaler (fit on train split only)",
+  "feature_schema": "cicids2017_live_20",
+  "preprocessing": "20 exact CICFlowMeter payload/duration/rate/IAT/port features verified against original Monday-WorkingHours.pcap (6 buggy flag columns + Average Packet Size double-count bug excluded) + log1p(skewed cols) + StandardScaler (fit on train split only)",
   "total_train_samples": 565352,
   "total_val_samples": 121147,
   "total_test_samples": 121147,
-  "num_encoded_features": 21,
+  "num_encoded_features": 20,
   "selected_classifier": "xgboost_cicids2017",
   "rare_class_thresholds": {},
   "classifier": {
     "model_name": "xgboost_cicids2017",
     "accuracy": 0.9959058003912602,
-    "precision": 0.9964306610303055,
+    "precision": 0.9964506636238593,
     "recall": 0.9959058003912602,
-    "f1_score": 0.9960792522894413,
-    "macro_precision": 0.9143690364757673,
-    "macro_recall": 0.9810185504246782,
-    "macro_f1": 0.9409722660816188,
+    "f1_score": 0.9960859068735758,
+    "macro_precision": 0.9134226376655205,
+    "macro_recall": 0.981007564346401,
+    "macro_f1": 0.9402501530249863,
     "confusion_matrix": [
       [
-        57032,
-        73,
+        57038,
+        67,
         0,
         0,
         0
       ],
       [
-        114,
-        37120,
-        21,
-        63,
-        182
+        116,
+        37114,
+        22,
+        62,
+        186
       ],
       [
         4,
@@ -63,14 +63,14 @@
     ],
     "per_class": {
       "dos": {
-        "precision": 0.9979,
-        "recall": 0.9987,
+        "precision": 0.9978,
+        "recall": 0.9988,
         "f1_score": 0.9983,
         "support": 57105
       },
       "normal": {
-        "precision": 0.9971,
-        "recall": 0.9899,
+        "precision": 0.9973,
+        "recall": 0.9897,
         "f1_score": 0.9935,
         "support": 37500
       },
@@ -81,82 +81,82 @@
         "support": 23840
       },
       "r2l": {
-        "precision": 0.9743,
+        "precision": 0.9747,
         "recall": 0.9933,
-        "f1_score": 0.9837,
+        "f1_score": 0.9839,
         "support": 2402
       },
       "u2r": {
-        "precision": 0.6035,
+        "precision": 0.5983,
         "recall": 0.9233,
-        "f1_score": 0.7299,
+        "f1_score": 0.7261,
         "support": 300
       }
     },
     "top_features": [
       {
         "feature": "Bwd Packet Length Min",
-        "importance": 0.2515
+        "importance": 0.3025
       },
       {
         "feature": "Bwd Packet Length Std",
-        "importance": 0.18
+        "importance": 0.2167
       },
       {
         "feature": "Total Fwd Packets",
-        "importance": 0.1099
-      },
-      {
-        "feature": "Bwd Packet Length Mean",
-        "importance": 0.0991
-      },
-      {
-        "feature": "Fwd Packet Length Min",
-        "importance": 0.078
+        "importance": 0.1015
       },
       {
         "feature": "Total Backward Packets",
-        "importance": 0.0586
+        "importance": 0.059
       },
       {
-        "feature": "Average Packet Size",
-        "importance": 0.0444
+        "feature": "Fwd Packet Length Min",
+        "importance": 0.0589
       },
       {
         "feature": "Total Length of Fwd Packets",
-        "importance": 0.0439
+        "importance": 0.0579
+      },
+      {
+        "feature": "Bwd Packet Length Mean",
+        "importance": 0.0543
       },
       {
         "feature": "Bwd Packet Length Max",
-        "importance": 0.0349
+        "importance": 0.0358
       },
       {
         "feature": "Destination Port",
-        "importance": 0.0338
+        "importance": 0.0321
+      },
+      {
+        "feature": "Fwd Packet Length Max",
+        "importance": 0.0207
       }
     ]
   },
   "autoencoder": {
-    "threshold": 0.059651728719472885,
+    "threshold": 0.030692048370838165,
     "threshold_source": "real_cicids2017_benign_validation_99th_pct",
     "calibration_data": "REAL CICIDS2017 BENIGN flows (zero synthetic normal rows)",
-    "mean_mse": 0.005121028050780296,
-    "max_mse": 1.4547544717788696,
-    "min_mse": 0.00010145597480004653,
-    "input_dim": 21,
+    "mean_mse": 0.0032368721440434456,
+    "max_mse": 1.332702875137329,
+    "min_mse": 5.179310028324835e-05,
+    "input_dim": 20,
     "use_tensorflow": true,
     "test_metrics": {
-      "threshold": 0.059651728719472885,
-      "accuracy": 0.48664845188077294,
-      "precision": 0.9838535089301822,
-      "recall": 0.260786399990436,
-      "f1_score": 0.412288908419093,
+      "threshold": 0.030692048370838165,
+      "accuracy": 0.557182596349889,
+      "precision": 0.9883770144880352,
+      "recall": 0.36292993173694216,
+      "f1_score": 0.5309106171630437,
       "false_positive_rate": 0.0095,
-      "roc_auc": 0.9133,
-      "tn": 37142,
-      "fp": 358,
-      "fn": 61833,
-      "tp": 21814
+      "roc_auc": 0.9328,
+      "tn": 37143,
+      "fp": 357,
+      "fn": 53289,
+      "tp": 30358
     },
     "live_protocol_checks": [
       {
@@ -164,54 +164,54 @@
         "verdict": "normal",
         "is_threat": false,
         "rf_prediction": "normal",
-        "rf_confidence": 0.9999,
-        "ae_mse": 0.013731,
-        "threshold": 0.059652
+        "rf_confidence": 0.9998,
+        "ae_mse": 0.006127,
+        "threshold": 0.030692
       },
       {
         "name": "HTTPS download 1.4 MB",
-        "verdict": "Zero-Day Anomaly",
-        "is_threat": true,
+        "verdict": "Unusual Traffic",
+        "is_threat": false,
         "rf_prediction": "normal",
-        "rf_confidence": 0.9968,
-        "ae_mse": 0.153543,
-        "threshold": 0.059652
+        "rf_confidence": 0.9959,
+        "ae_mse": 0.077764,
+        "threshold": 0.030692
       },
       {
         "name": "HTTPS download 15 MB",
-        "verdict": "Zero-Day Anomaly",
-        "is_threat": true,
+        "verdict": "Unusual Traffic",
+        "is_threat": false,
         "rf_prediction": "normal",
-        "rf_confidence": 0.9983,
-        "ae_mse": 0.326172,
-        "threshold": 0.059652
+        "rf_confidence": 0.996,
+        "ae_mse": 0.118709,
+        "threshold": 0.030692
       },
       {
         "name": "HTTPS download 50 MB",
-        "verdict": "Zero-Day Anomaly",
-        "is_threat": true,
+        "verdict": "Unusual Traffic",
+        "is_threat": false,
         "rf_prediction": "normal",
-        "rf_confidence": 0.9982,
-        "ae_mse": 0.466832,
-        "threshold": 0.059652
+        "rf_confidence": 0.9959,
+        "ae_mse": 0.155811,
+        "threshold": 0.030692
       },
       {
         "name": "HTTP web (80)",
         "verdict": "normal",
         "is_threat": false,
         "rf_prediction": "normal",
-        "rf_confidence": 0.9961,
-        "ae_mse": 0.030191,
-        "threshold": 0.059652
+        "rf_confidence": 0.9827,
+        "ae_mse": 0.00699,
+        "threshold": 0.030692
       },
       {
         "name": "SSH interactive (22)",
         "verdict": "normal",
         "is_threat": false,
         "rf_prediction": "normal",
-        "rf_confidence": 0.8862,
-        "ae_mse": 0.017998,
-        "threshold": 0.059652
+        "rf_confidence": 0.921,
+        "ae_mse": 0.013938,
+        "threshold": 0.030692
       },
       {
         "name": "DNS query (UDP 53)",
@@ -219,32 +219,32 @@
         "is_threat": false,
         "rf_prediction": "normal",
         "rf_confidence": 1.0,
-        "ae_mse": 0.000512,
-        "threshold": 0.059652
+        "ae_mse": 0.00029,
+        "threshold": 0.030692
       },
       {
         "name": "NTP sync (UDP 123)",
         "verdict": "normal",
         "is_threat": false,
         "rf_prediction": "normal",
-        "rf_confidence": 0.9999,
-        "ae_mse": 0.001489,
-        "threshold": 0.059652
+        "rf_confidence": 1.0,
+        "ae_mse": 0.00058,
+        "threshold": 0.030692
       }
     ]
   },
   "hybrid_test_metrics": {
-    "binary_accuracy": 0.9930167482479962,
-    "binary_precision": 0.9912431624286578,
-    "binary_recall": 0.9987088598515189,
-    "binary_f1_score": 0.9949620066220433,
-    "false_positive_rate": 0.0197,
-    "tn": 36762,
-    "fp": 738,
-    "fn": 108,
-    "tp": 83539,
-    "zero_day_flags_total": 359,
-    "zero_day_true_attacks": 1,
+    "binary_accuracy": 0.9959718358688205,
+    "binary_precision": 0.9954009841417355,
+    "binary_recall": 0.9987805898597678,
+    "binary_f1_score": 0.9970879232357469,
+    "false_positive_rate": 0.0103,
+    "tn": 37114,
+    "fp": 386,
+    "fn": 102,
+    "tp": 83545,
+    "zero_day_flags_total": 0,
+    "zero_day_true_attacks": 0,
     "confidence_threshold": 0.65
   }
 }

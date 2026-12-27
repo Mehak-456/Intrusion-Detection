@@ -11,6 +11,7 @@ from app.preprocessing.preprocessor import preprocessor
 from app.ml.random_forest import RandomForestModel
 from app.ml.autoencoder import AutoencoderModel
 from app.services.risk_engine import calculate_risk_score
+from app.services.behavioral_rules import evaluate_behavioral_rules
 from app.utils.logger import logger
 
 
@@ -122,10 +123,23 @@ class HybridInferencePipeline:
                 class_probabilities=class_probs,
                 class_thresholds=rare_thresholds,
             )
+            detection_source = "ml_hybrid"
+
+            # Apply protocol-level behavioral detectors (robust across LAN/WAN RTTs & padding).
+            # A confirmed multi-flow behavioral attack takes precedence over ambiguous per-flow labels
+            # (e.g. a 200-port scan stays grouped as one PROBE alert instead of splitting into DOS).
+            beh_hit = evaluate_behavioral_rules(raw)
+            if beh_hit is not None and (not is_threat or beh_hit["label"] == "PROBE"):
+                final_classification = beh_hit["label"]
+                is_threat = True
+                threat_category = f"Behavioral Detection ({beh_hit['reason']})"
+                detection_source = "behavioral_rule"
+                eff_conf = max(float(beh_hit["confidence"]), class_probs.get(final_classification.lower(), 0.0))
+            else:
+                eff_conf = class_probs.get(final_classification.lower(), rf_confidence)
 
             dst_port = int(raw.get("dst_port", raw.get("Destination Port", 0)) or 0)
             src_bytes = int(raw.get("src_bytes", raw.get("Total Length of Fwd Packets", 0)) or 0)
-            eff_conf = class_probs.get(final_classification.lower(), rf_confidence)
 
             risk_result = calculate_risk_score(
                 classification=final_classification,
@@ -140,6 +154,7 @@ class HybridInferencePipeline:
                 "final_classification": final_classification,
                 "threat_category": threat_category,
                 "is_threat": is_threat,
+                "detection_source": detection_source,
                 "rf_prediction": rf_label,
                 "rf_confidence": round(rf_confidence, 4),
                 "classifier_name": self.rf_model.model_name,

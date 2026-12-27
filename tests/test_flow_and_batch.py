@@ -399,7 +399,12 @@ def test_large_https_download_raises_no_alert_with_unusual_traffic(tmp_path):
 
 
 def test_replay_scans_and_floods_are_detected(tmp_path):
-    """Replay port scan and distributed SYN flood through FlowAggregator -> must detect and raise grouped alerts."""
+    """Test ALL user replay cases through FlowAggregator + hybrid ML + behavioral detectors:
+    - 200-port scan at 1ms WAN RTT (unpadded, payload_len=0) -> DETECTED as PROBE (1 grouped alert)
+    - 300-source SYN flood (pileup + unanswered S0 flows) -> DETECTED as DOS (1 grouped alert)
+    - SSH brute force (15 rapid port-22 connections) -> DETECTED as R2L (1 grouped alert)
+    - Normal interactive SSH (1-2 sessions) -> stays normal (0 alerts)
+    """
     if not pipeline.load_pipeline():
         pytest.skip("Trained model artifacts not available.")
 
@@ -407,6 +412,7 @@ def test_replay_scans_and_floods_are_detected(tmp_path):
     from sqlalchemy.orm import sessionmaker
     from app.database.models import Base, Alert
     from app.services.alert_engine import process_prediction_and_alert, reset_alert_dedup
+    from app.services.behavioral_rules import reset_behavioral_state
 
     def _p(ts, s, d, sp, dp, fl, pl=0):
         return {
@@ -416,44 +422,65 @@ def test_replay_scans_and_floods_are_detected(tmp_path):
         }
 
     reset_alert_dedup()
+    reset_behavioral_state()
     eng = create_engine(f"sqlite:///{tmp_path / 'replay_detect.db'}")
     Base.metadata.create_all(bind=eng)
     db = sessionmaker(bind=eng)()
     try:
-        # 1. Port scan replay: 40 ports swept from one source with wire-accurate 60B Ethernet RST+ACK
-        #    replies (6B trailer padding) at LAN RTT (~47us, matching CICIDS2017 Friday-PortScan capture).
-        #    Note: slower 1ms WAN scans on ports 20..59 currently miss under cicids2017_live_21 due to
-        #    lab RTT/padding shortcuts — documented honestly in README.md.
+        # 1. 200-port scan at 1ms RTT, UNPADDED (payload_len=0) -> MUST be caught as PROBE!
         agg_scan = FlowAggregator()
         scan_flows = []
-        for i, dport in enumerate(range(20, 60)):
-            agg_scan.process_header(_p(1.0 + i * 0.005, "45.33.32.10", "10.0.0.1", 54000, dport, "S", 0))
-            out = agg_scan.process_header(_p(1.000047 + i * 0.005, "10.0.0.1", "45.33.32.10", dport, 54000, "RA", 6))
+        for i, dport in enumerate(range(1, 201)):
+            agg_scan.process_header(_p(100.0 + i * 0.005, "45.33.32.10", "10.0.0.1", 54000, dport, "S", 0))
+            out = agg_scan.process_header(_p(100.001 + i * 0.005, "10.0.0.1", "45.33.32.10", dport, 54000, "RA", 0))
             if out is not None:
                 scan_flows.append(out)
-        assert len(scan_flows) == 40
+        assert len(scan_flows) == 200
         scan_results = pipeline.predict_batch(scan_flows)
-        scan_detected = sum(1 for r in scan_results if r["is_threat"])
-        assert scan_detected >= 35, f"Expected port scan detected, got {scan_detected}/40: {scan_results[:3]}"
+        scan_detected = sum(1 for r in scan_results if r["is_threat"] and r["final_classification"] == "PROBE")
+        assert scan_detected >= 180, f"Expected >=180/200 unpadded 1ms scan flows detected as PROBE, got {scan_detected}/200"
         for rf, rr in zip(scan_flows, scan_results):
             process_prediction_and_alert(db, rf, rr)
 
-        # 2. SYN flood replay: 30 spoofed sources hammering port 80 -> immediate syn_flood_pileup
-        agg_flood = FlowAggregator(syn_flood_threshold=20, syn_alert_cooldown=10.0)
+        # 2. 300-source SYN flood (pileup + unanswered S0 expiries) -> MUST be caught as DOS, 1 grouped alert!
+        agg_flood = FlowAggregator(syn_timeout=3.0, syn_flood_threshold=20, syn_alert_cooldown=10.0)
         flood_flows = []
-        for i in range(30):
-            agg_flood.process_header(_p(5.0 + i * 0.002, f"172.16.0.{i+1}", "10.0.0.50", 40000 + i, 80, "S", 0))
+        for i in range(300):
+            agg_flood.process_header(_p(200.0 + i * 0.002, f"172.16.{i // 250}.{i % 250 + 1}", "10.0.0.50", 40000 + i, 80, "S", 0))
             flood_flows.extend(agg_flood.pop_pending_flows())
-        assert len(flood_flows) >= 1, "Expected syn_flood_pileup flow emitted"
+        flood_flows.extend(agg_flood.flush_expired(now=210.0))
         flood_results = pipeline.predict_batch(flood_flows)
-        assert any(r["is_threat"] for r in flood_results), flood_results
+        dos_detected = sum(1 for r in flood_results if r["is_threat"] and r["final_classification"] == "DOS")
+        assert dos_detected >= 280, f"Expected >=280/300+ SYN flood flows detected as DOS, got {dos_detected}/{len(flood_flows)}"
         for rf, rr in zip(flood_flows, flood_results):
             process_prediction_and_alert(db, rf, rr)
 
+        # 3. SSH brute force: 15 rapid port-22 connections -> MUST be caught as R2L!
+        agg_ssh = FlowAggregator()
+        ssh_flows = []
+        for i in range(15):
+            t0 = 300.0 + i * 0.8
+            agg_ssh.process_header(_p(t0, "198.51.100.77", "10.0.0.5", 50000 + i, 22, "S", 0))
+            agg_ssh.process_header(_p(t0 + 0.01, "10.0.0.5", "198.51.100.77", 22, 50000 + i, "SA", 0))
+            agg_ssh.process_header(_p(t0 + 0.02, "198.51.100.77", "10.0.0.5", 50000 + i, 22, "PA", 220))
+            agg_ssh.process_header(_p(t0 + 0.05, "10.0.0.5", "198.51.100.77", 22, 50000 + i, "PA", 180))
+            out = agg_ssh.process_header(_p(t0 + 0.10, "10.0.0.5", "198.51.100.77", 22, 50000 + i, "RA", 0))
+            if out is not None:
+                ssh_flows.append(out)
+        assert len(ssh_flows) == 15
+        ssh_results = pipeline.predict_batch(ssh_flows)
+        r2l_detected = sum(1 for r in ssh_results if r["is_threat"] and r["final_classification"] == "R2L")
+        assert r2l_detected >= 7, f"Expected SSH brute force detected as R2L, got {r2l_detected}/15"
+        for rf, rr in zip(ssh_flows, ssh_results):
+            process_prediction_and_alert(db, rf, rr)
+
         alerts = db.query(Alert).all()
-        assert len(alerts) >= 2, f"Expected grouped alerts for both scan and flood, got {alerts}"
+        types = {a.attack_type for a in alerts}
+        assert types == {"PROBE", "DOS", "R2L"}, f"Expected 1 grouped alert each for PROBE/DOS/R2L, got {alerts}"
+        assert len(alerts) == 3, f"Expected exactly 3 grouped alerts (no alert flood!), got {len(alerts)}"
     finally:
         db.close()
         reset_alert_dedup()
+        reset_behavioral_state()
 
 

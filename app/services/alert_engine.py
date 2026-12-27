@@ -68,17 +68,20 @@ def _format_grouped_rec(
 def _build_records(raw_flow: Dict[str, Any], inference_result: Dict[str, Any]):
     src_ip = str(raw_flow.get("src_ip", "0.0.0.0"))
     dst_ip = str(raw_flow.get("dst_ip", "0.0.0.0"))
-    src_port = int(raw_flow.get("src_port", 0))
-    dst_port = int(raw_flow.get("dst_port", 0))
+    src_port = int(raw_flow.get("src_port", 0) or 0)
+    dst_port = int(raw_flow.get("dst_port", raw_flow.get("Destination Port", 0)) or 0)
     protocol = str(raw_flow.get("protocol_type", raw_flow.get("protocol", "TCP"))).upper()
 
+    pkt_len = int(raw_flow.get("src_bytes", raw_flow.get("Total Length of Fwd Packets", 0)) or 0) + int(
+        raw_flow.get("dst_bytes", raw_flow.get("Total Length of Bwd Packets", 0)) or 0
+    )
     packet_record = PacketLog(
         src_ip=src_ip,
         dst_ip=dst_ip,
         src_port=src_port,
         dst_port=dst_port,
         protocol=protocol,
-        packet_length=int(raw_flow.get("src_bytes", 0)) + int(raw_flow.get("dst_bytes", 0)),
+        packet_length=pkt_len,
         tcp_flags=str(raw_flow.get("flag", "SF")),
     )
 

@@ -56,7 +56,7 @@ export default function ModelPerformance() {
             <BrainCircuit className="w-5 h-5 text-emerald-400" /> Machine Learning Model Evaluation &amp; Explainability
           </h2>
           <p className="text-xs text-gray-400 mt-1">
-            Verified holdout test evaluation on {metrics?.dataset || 'NSL-KDD'} — threshold &amp; model selection performed strictly on validation split
+            Verified holdout test evaluation on {metrics?.dataset || 'CICIDS2017'} — threshold selected strictly on real benign validation split
           </p>
         </div>
         <div className="flex items-center space-x-2 text-xs font-mono bg-emerald-500/10 text-emerald-400 px-3 py-1.5 rounded-xl border border-emerald-500/20">
@@ -108,13 +108,85 @@ export default function ModelPerformance() {
         </div>
       </div>
 
-      {/* Rare Attack Limitation Notice */}
-      <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-200/90 text-xs flex items-start gap-2.5">
-        <AlertCircle className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" />
+      {/* Model & Schema Notes */}
+      <div className="p-4 rounded-2xl bg-blue-500/10 border border-blue-500/20 text-blue-100/90 text-xs flex items-start gap-2.5">
+        <AlertCircle className="w-4 h-4 shrink-0 text-blue-400 mt-0.5" />
         <span>
-          <strong>Prototype limitation ({metrics?.feature_schema || 'flow_observable_28'}):</strong> Classifier is trained on NSL-KDD; raw argmax finds ~14.34% of <strong>R2L</strong> and ~8.50% of <strong>U2R</strong> on <code>KDDTest+</code>. Low-threshold rare-class overrides are disabled for live traffic to prevent normal HTTPS/HTTP false alarms (normal false <code>U2R</code>: {metrics?.hybrid_test_metrics?.normal_false_u2r ?? 0}, <code>R2L</code>: {metrics?.hybrid_test_metrics?.normal_false_r2l ?? 0}).
+          <strong>Feature schema ({metrics?.feature_schema || 'cicids2017_live_21'}):</strong> Trained on real official CICIDS2017 CSVs using the 21 payload/duration/rate/IAT/port features computed identically in <code>FlowAggregator</code> (the 6 buggy CICFlowMeter binary flag columns are excluded). Autoencoder is calibrated strictly on real <code>BENIGN</code> validation flows (zero synthetic normal rows). Note: <code>U2R</code> (Bot/Infiltration) has lower precision ({clf?.per_class?.u2r ? `${(clf.per_class.u2r.precision * 100).toFixed(1)}%` : '—'}) due to small class support (n={clf?.per_class?.u2r?.support ?? '—'}), and rare ≥10 MB downloads can exceed the strict 99th-percentile AE threshold even when XGBoost classifies them as normal.
         </span>
       </div>
+
+      {/* Per-Class Performance Table */}
+      {clf?.per_class && Object.keys(clf.per_class).length > 0 && (
+        <div className="glass-panel p-6 rounded-2xl border border-dark-border space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+              <Layers className="w-4 h-4 text-purple-400" /> Per-Class Holdout Test Performance ({clf.model_name})
+            </h3>
+            <span className="text-[11px] font-mono text-gray-400">
+              {metrics?.num_encoded_features ? `${metrics.num_encoded_features} live-observable features` : ''}
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs font-mono">
+              <thead>
+                <tr className="border-b border-dark-border text-[11px] text-gray-400 uppercase">
+                  <th className="py-2 px-3">Class</th>
+                  <th className="py-2 px-3">Precision</th>
+                  <th className="py-2 px-3">Recall</th>
+                  <th className="py-2 px-3">F1-Score</th>
+                  <th className="py-2 px-3">Test Support</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-dark-border/40">
+                {Object.entries(clf.per_class).map(([name, m]) => (
+                  <tr key={name}>
+                    <td className="py-2.5 px-3 font-semibold text-white uppercase">{name}</td>
+                    <td className="py-2.5 px-3 text-gray-300">{(m.precision * 100).toFixed(2)}%</td>
+                    <td className="py-2.5 px-3 text-blue-400">{(m.recall * 100).toFixed(2)}%</td>
+                    <td className="py-2.5 px-3 text-emerald-400">{m.f1_score.toFixed(4)}</td>
+                    <td className="py-2.5 px-3 text-gray-400">{m.support.toLocaleString()}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Live FlowAggregator Protocol Checks */}
+      {ae?.live_protocol_checks && ae.live_protocol_checks.length > 0 && (
+        <div className="glass-panel p-6 rounded-2xl border border-dark-border space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-emerald-400" /> Live FlowAggregator Protocol Replay Checks
+            </h3>
+            <span className="text-[11px] font-mono text-gray-400">AE threshold: {ae.threshold?.toFixed(5)}</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs font-mono">
+              <thead>
+                <tr className="border-b border-dark-border text-[11px] text-gray-400 uppercase">
+                  <th className="py-2 px-3">Protocol Flow</th>
+                  <th className="py-2 px-3">Hybrid Verdict</th>
+                  <th className="py-2 px-3">XGBoost Pred</th>
+                  <th className="py-2 px-3">AE MSE</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-dark-border/40">
+                {ae.live_protocol_checks.map((row) => (
+                  <tr key={row.name}>
+                    <td className="py-2.5 px-3 font-semibold text-white">{row.name}</td>
+                    <td className={`py-2.5 px-3 ${row.is_threat ? 'text-amber-400' : 'text-emerald-400'}`}>{row.verdict}</td>
+                    <td className="py-2.5 px-3 text-gray-300">{row.rf_prediction} ({(row.rf_confidence * 100).toFixed(1)}%)</td>
+                    <td className="py-2.5 px-3 text-cyan-400">{row.ae_mse.toFixed(5)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Classifier Comparison Table */}
       {comparison && Object.keys(comparison).length > 0 && (

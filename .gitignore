@@ -28,6 +28,7 @@ ENV/
 *.sqlite
 *.sqlite3
 datasets/*.txt
+datasets/cicids2017/
 
 # Logs & Generated Reports
 logs/*.log

@@ -1,58 +1,57 @@
 {
-  "dataset": "NSL-KDD (KDDTrain+ / KDDTest+)",
-  "feature_schema": "flow_observable_28",
-  "excluded_unobservable_content_features": 13,
-  "preprocessing": "28 live-observable flow features + log1p(duration, src_bytes, dst_bytes) + StandardScaler + OneHotEncoder (fit on train split only)",
-  "total_train_samples": 100778,
-  "total_val_samples": 25195,
-  "total_test_samples": 22544,
-  "num_encoded_features": 109,
-  "selected_classifier": "xgboost_weighted",
+  "dataset": "CICIDS2017 (Official 8-file ISCX CSVs via Hugging Face mirror c01dsnap/CIC-IDS2017)",
+  "feature_schema": "cicids2017_live_21",
+  "preprocessing": "21 exact CICFlowMeter payload/duration/rate/IAT/port features computed identically in FlowAggregator (6 buggy CICFlowMeter binary flag columns excluded) + log1p(skewed cols) + StandardScaler (fit on train split only)",
+  "total_train_samples": 565352,
+  "total_val_samples": 121147,
+  "total_test_samples": 121147,
+  "num_encoded_features": 21,
+  "selected_classifier": "xgboost_cicids2017",
   "rare_class_thresholds": {},
   "classifier": {
-    "model_name": "xgboost_weighted",
-    "accuracy": 0.7914744499645139,
-    "precision": 0.8349439926115979,
-    "recall": 0.7914744499645139,
-    "f1_score": 0.7610665056897392,
-    "macro_precision": 0.8302113192471458,
-    "macro_recall": 0.5533572983570865,
-    "macro_f1": 0.5760874984068806,
+    "model_name": "xgboost_cicids2017",
+    "accuracy": 0.9959058003912602,
+    "precision": 0.9964306610303055,
+    "recall": 0.9959058003912602,
+    "f1_score": 0.9960792522894413,
+    "macro_precision": 0.9143690364757673,
+    "macro_recall": 0.9810185504246782,
+    "macro_f1": 0.9409722660816188,
     "confusion_matrix": [
       [
-        6234,
-        1041,
-        183,
+        57032,
+        73,
+        0,
         0,
         0
       ],
       [
-        72,
-        9425,
-        209,
-        2,
-        3
+        114,
+        37120,
+        21,
+        63,
+        182
       ],
       [
-        166,
-        483,
-        1772,
-        0,
-        0
-      ],
-      [
-        0,
-        2350,
         4,
-        395,
-        5
+        0,
+        23836,
+        0,
+        0
+      ],
+      [
+        4,
+        12,
+        0,
+        2386,
+        0
       ],
       [
         0,
-        172,
-        11,
+        23,
         0,
-        17
+        0,
+        277
       ]
     ],
     "target_names": [
@@ -64,537 +63,188 @@
     ],
     "per_class": {
       "dos": {
-        "precision": 0.9632,
-        "recall": 0.8359,
-        "f1_score": 0.895,
-        "support": 7458
+        "precision": 0.9979,
+        "recall": 0.9987,
+        "f1_score": 0.9983,
+        "support": 57105
       },
       "normal": {
-        "precision": 0.6997,
-        "recall": 0.9705,
-        "f1_score": 0.8131,
-        "support": 9711
+        "precision": 0.9971,
+        "recall": 0.9899,
+        "f1_score": 0.9935,
+        "support": 37500
       },
       "probe": {
-        "precision": 0.8132,
-        "recall": 0.7319,
-        "f1_score": 0.7704,
-        "support": 2421
+        "precision": 0.9991,
+        "recall": 0.9998,
+        "f1_score": 0.9995,
+        "support": 23840
       },
       "r2l": {
-        "precision": 0.995,
-        "recall": 0.1434,
-        "f1_score": 0.2507,
-        "support": 2754
+        "precision": 0.9743,
+        "recall": 0.9933,
+        "f1_score": 0.9837,
+        "support": 2402
       },
       "u2r": {
-        "precision": 0.68,
-        "recall": 0.085,
-        "f1_score": 0.1511,
-        "support": 200
+        "precision": 0.6035,
+        "recall": 0.9233,
+        "f1_score": 0.7299,
+        "support": 300
       }
     },
     "top_features": [
       {
-        "feature": "flag_S0",
-        "importance": 0.1499
+        "feature": "Bwd Packet Length Min",
+        "importance": 0.2515
       },
       {
-        "feature": "service_eco_i",
-        "importance": 0.1483
+        "feature": "Bwd Packet Length Std",
+        "importance": 0.18
       },
       {
-        "feature": "service_telnet",
-        "importance": 0.1157
+        "feature": "Total Fwd Packets",
+        "importance": 0.1099
       },
       {
-        "feature": "service_domain_u",
-        "importance": 0.0623
+        "feature": "Bwd Packet Length Mean",
+        "importance": 0.0991
       },
       {
-        "feature": "service_smtp",
-        "importance": 0.0496
+        "feature": "Fwd Packet Length Min",
+        "importance": 0.078
       },
       {
-        "feature": "protocol_type_icmp",
-        "importance": 0.0366
+        "feature": "Total Backward Packets",
+        "importance": 0.0586
       },
       {
-        "feature": "count",
-        "importance": 0.0354
+        "feature": "Average Packet Size",
+        "importance": 0.0444
       },
       {
-        "feature": "flag_RSTO",
-        "importance": 0.0317
+        "feature": "Total Length of Fwd Packets",
+        "importance": 0.0439
       },
       {
-        "feature": "service_http",
-        "importance": 0.0284
+        "feature": "Bwd Packet Length Max",
+        "importance": 0.0349
       },
       {
-        "feature": "dst_host_serror_rate",
-        "importance": 0.0282
+        "feature": "Destination Port",
+        "importance": 0.0338
       }
     ]
   },
-  "model_comparison_validation": {
-    "rf_baseline": {
-      "accuracy": 0.9984,
-      "weighted_f1": 0.9983,
-      "macro_f1": 0.9318,
-      "r2l_recall": 0.9347,
-      "u2r_recall": 0.6
-    },
-    "rf_class_weight": {
-      "accuracy": 0.9986,
-      "weighted_f1": 0.9985,
-      "macro_f1": 0.9095,
-      "r2l_recall": 0.9447,
-      "u2r_recall": 0.5
-    },
-    "rf_smote": {
-      "accuracy": 0.9985,
-      "weighted_f1": 0.9985,
-      "macro_f1": 0.9622,
-      "r2l_recall": 0.9397,
-      "u2r_recall": 0.9
-    },
-    "xgboost_weighted": {
-      "accuracy": 0.9992,
-      "weighted_f1": 0.9992,
-      "macro_f1": 0.9708,
-      "r2l_recall": 0.9899,
-      "u2r_recall": 1.0
-    }
-  },
-  "model_comparison_test": {
-    "rf_baseline": {
-      "accuracy": 0.7652,
-      "weighted_f1": 0.7286,
-      "macro_f1": 0.5179,
-      "r2l_recall": 0.0926,
-      "u2r_recall": 0.025,
-      "per_class": {
-        "dos": {
-          "precision": 0.9637,
-          "recall": 0.8176,
-          "f1_score": 0.8847,
-          "support": 7458
-        },
-        "normal": {
-          "precision": 0.6631,
-          "recall": 0.9741,
-          "f1_score": 0.789,
-          "support": 9711
-        },
-        "probe": {
-          "precision": 0.8495,
-          "recall": 0.5923,
-          "f1_score": 0.698,
-          "support": 2421
-        },
-        "r2l": {
-          "precision": 0.9922,
-          "recall": 0.0926,
-          "f1_score": 0.1694,
-          "support": 2754
-        },
-        "u2r": {
-          "precision": 0.8333,
-          "recall": 0.025,
-          "f1_score": 0.0485,
-          "support": 200
-        }
-      },
-      "confusion_matrix": [
-        [
-          6098,
-          1291,
-          69,
-          0,
-          0
-        ],
-        [
-          67,
-          9459,
-          183,
-          1,
-          1
-        ],
-        [
-          163,
-          824,
-          1434,
-          0,
-          0
-        ],
-        [
-          0,
-          2497,
-          2,
-          255,
-          0
-        ],
-        [
-          0,
-          194,
-          0,
-          1,
-          5
-        ]
-      ]
-    },
-    "rf_class_weight": {
-      "accuracy": 0.75,
-      "weighted_f1": 0.7118,
-      "macro_f1": 0.5037,
-      "r2l_recall": 0.0726,
-      "u2r_recall": 0.025,
-      "per_class": {
-        "dos": {
-          "precision": 0.9618,
-          "recall": 0.7798,
-          "f1_score": 0.8613,
-          "support": 7458
-        },
-        "normal": {
-          "precision": 0.6479,
-          "recall": 0.9737,
-          "f1_score": 0.7781,
-          "support": 9711
-        },
-        "probe": {
-          "precision": 0.8472,
-          "recall": 0.5911,
-          "f1_score": 0.6964,
-          "support": 2421
-        },
-        "r2l": {
-          "precision": 0.9804,
-          "recall": 0.0726,
-          "f1_score": 0.1352,
-          "support": 2754
-        },
-        "u2r": {
-          "precision": 0.5,
-          "recall": 0.025,
-          "f1_score": 0.0476,
-          "support": 200
-        }
-      },
-      "confusion_matrix": [
-        [
-          5816,
-          1573,
-          69,
-          0,
-          0
-        ],
-        [
-          67,
-          9456,
-          184,
-          2,
-          2
-        ],
-        [
-          164,
-          826,
-          1431,
-          0,
-          0
-        ],
-        [
-          0,
-          2549,
-          2,
-          200,
-          3
-        ],
-        [
-          0,
-          190,
-          3,
-          2,
-          5
-        ]
-      ]
-    },
-    "rf_smote": {
-      "accuracy": 0.7649,
-      "weighted_f1": 0.7329,
-      "macro_f1": 0.5395,
-      "r2l_recall": 0.1227,
-      "u2r_recall": 0.055,
-      "per_class": {
-        "dos": {
-          "precision": 0.9628,
-          "recall": 0.7986,
-          "f1_score": 0.8731,
-          "support": 7458
-        },
-        "normal": {
-          "precision": 0.662,
-          "recall": 0.9736,
-          "f1_score": 0.7881,
-          "support": 9711
-        },
-        "probe": {
-          "precision": 0.8647,
-          "recall": 0.6126,
-          "f1_score": 0.7171,
-          "support": 2421
-        },
-        "r2l": {
-          "precision": 0.9883,
-          "recall": 0.1227,
-          "f1_score": 0.2183,
-          "support": 2754
-        },
-        "u2r": {
-          "precision": 0.6111,
-          "recall": 0.055,
-          "f1_score": 0.1009,
-          "support": 200
-        }
-      },
-      "confusion_matrix": [
-        [
-          5956,
-          1457,
-          45,
-          0,
-          0
-        ],
-        [
-          67,
-          9455,
-          184,
-          2,
-          3
-        ],
-        [
-          163,
-          775,
-          1483,
-          0,
-          0
-        ],
-        [
-          0,
-          2410,
-          2,
-          338,
-          4
-        ],
-        [
-          0,
-          186,
-          1,
-          2,
-          11
-        ]
-      ]
-    },
-    "xgboost_weighted": {
-      "accuracy": 0.7915,
-      "weighted_f1": 0.7611,
-      "macro_f1": 0.5761,
-      "r2l_recall": 0.1434,
-      "u2r_recall": 0.085,
-      "per_class": {
-        "dos": {
-          "precision": 0.9632,
-          "recall": 0.8359,
-          "f1_score": 0.895,
-          "support": 7458
-        },
-        "normal": {
-          "precision": 0.6997,
-          "recall": 0.9705,
-          "f1_score": 0.8131,
-          "support": 9711
-        },
-        "probe": {
-          "precision": 0.8132,
-          "recall": 0.7319,
-          "f1_score": 0.7704,
-          "support": 2421
-        },
-        "r2l": {
-          "precision": 0.995,
-          "recall": 0.1434,
-          "f1_score": 0.2507,
-          "support": 2754
-        },
-        "u2r": {
-          "precision": 0.68,
-          "recall": 0.085,
-          "f1_score": 0.1511,
-          "support": 200
-        }
-      },
-      "confusion_matrix": [
-        [
-          6234,
-          1041,
-          183,
-          0,
-          0
-        ],
-        [
-          72,
-          9425,
-          209,
-          2,
-          3
-        ],
-        [
-          166,
-          483,
-          1772,
-          0,
-          0
-        ],
-        [
-          0,
-          2350,
-          4,
-          395,
-          5
-        ],
-        [
-          0,
-          172,
-          11,
-          0,
-          17
-        ]
-      ]
-    }
-  },
   "autoencoder": {
-    "threshold": 0.013221466913819313,
-    "threshold_source": "validation_combined_kdd_and_modern_normal",
-    "selected_percentile": 98,
-    "mean_mse": 0.0028282664716243744,
-    "max_mse": 1.6100164651870728,
-    "min_mse": 5.322556535247713e-05,
-    "input_dim": 109,
+    "threshold": 0.059651728719472885,
+    "threshold_source": "real_cicids2017_benign_validation_99th_pct",
+    "calibration_data": "REAL CICIDS2017 BENIGN flows (zero synthetic normal rows)",
+    "mean_mse": 0.005121028050780296,
+    "max_mse": 1.4547544717788696,
+    "min_mse": 0.00010145597480004653,
+    "input_dim": 21,
     "use_tensorflow": true,
-    "validation_metrics": {
-      "threshold": 0.018223220482468605,
-      "accuracy": 0.966937884500893,
-      "precision": 0.9763841511414327,
-      "recall": 0.951987037352891,
-      "f1_score": 0.9640312621443068,
-      "false_positive_rate": 0.02,
-      "roc_auc": 0.9938,
-      "tn": 13199,
-      "fp": 270,
-      "fn": 563,
-      "tp": 11163,
-      "selected_percentile": 98
-    },
     "test_metrics": {
-      "threshold": 0.013221466913819313,
-      "accuracy": 0.8673704755145494,
-      "precision": 0.9248165731549417,
-      "recall": 0.834878828021507,
-      "f1_score": 0.8775493488410189,
-      "false_positive_rate": 0.0897,
-      "roc_auc": 0.9598,
-      "tn": 8840,
-      "fp": 871,
-      "fn": 2119,
-      "tp": 10714
+      "threshold": 0.059651728719472885,
+      "accuracy": 0.48664845188077294,
+      "precision": 0.9838535089301822,
+      "recall": 0.260786399990436,
+      "f1_score": 0.412288908419093,
+      "false_positive_rate": 0.0095,
+      "roc_auc": 0.9133,
+      "tn": 37142,
+      "fp": 358,
+      "fn": 61833,
+      "tp": 21814
     },
-    "simulated_zero_day_check": {
-      "autoencoder_mse": 0.067565,
-      "threshold": 0.013221,
-      "detected_as_anomaly": true
-    },
-    "calibration_data": "KDDTrain+ normal + synthetic modern normal (HTTPS, large downloads 100KB-50MB, HTTP, DNS)",
-    "modern_normal_checks": [
+    "live_protocol_checks": [
       {
-        "name": "HTTPS browse (small)",
+        "name": "HTTPS browse (443)",
         "verdict": "normal",
         "is_threat": false,
-        "ae_mse": 0.001421,
-        "threshold": 0.013221
+        "rf_prediction": "normal",
+        "rf_confidence": 0.9999,
+        "ae_mse": 0.013731,
+        "threshold": 0.059652
       },
       {
-        "name": "HTTPS download (1.4 MB)",
-        "verdict": "normal",
-        "is_threat": false,
-        "ae_mse": 0.0015,
-        "threshold": 0.013221
-      },
-      {
-        "name": "HTTPS download (15 MB)",
-        "verdict": "normal",
-        "is_threat": false,
-        "ae_mse": 0.001576,
-        "threshold": 0.013221
-      },
-      {
-        "name": "HTTPS download (50 MB)",
-        "verdict": "normal",
-        "is_threat": false,
-        "ae_mse": 0.001628,
-        "threshold": 0.013221
-      },
-      {
-        "name": "HTTP single web",
+        "name": "HTTPS download 1.4 MB",
         "verdict": "Zero-Day Anomaly",
         "is_threat": true,
-        "ae_mse": 0.022132,
-        "threshold": 0.013221
+        "rf_prediction": "normal",
+        "rf_confidence": 0.9968,
+        "ae_mse": 0.153543,
+        "threshold": 0.059652
+      },
+      {
+        "name": "HTTPS download 15 MB",
+        "verdict": "Zero-Day Anomaly",
+        "is_threat": true,
+        "rf_prediction": "normal",
+        "rf_confidence": 0.9983,
+        "ae_mse": 0.326172,
+        "threshold": 0.059652
+      },
+      {
+        "name": "HTTPS download 50 MB",
+        "verdict": "Zero-Day Anomaly",
+        "is_threat": true,
+        "rf_prediction": "normal",
+        "rf_confidence": 0.9982,
+        "ae_mse": 0.466832,
+        "threshold": 0.059652
+      },
+      {
+        "name": "HTTP web (80)",
+        "verdict": "normal",
+        "is_threat": false,
+        "rf_prediction": "normal",
+        "rf_confidence": 0.9961,
+        "ae_mse": 0.030191,
+        "threshold": 0.059652
+      },
+      {
+        "name": "SSH interactive (22)",
+        "verdict": "normal",
+        "is_threat": false,
+        "rf_prediction": "normal",
+        "rf_confidence": 0.8862,
+        "ae_mse": 0.017998,
+        "threshold": 0.059652
+      },
+      {
+        "name": "DNS query (UDP 53)",
+        "verdict": "normal",
+        "is_threat": false,
+        "rf_prediction": "normal",
+        "rf_confidence": 1.0,
+        "ae_mse": 0.000512,
+        "threshold": 0.059652
+      },
+      {
+        "name": "NTP sync (UDP 123)",
+        "verdict": "normal",
+        "is_threat": false,
+        "rf_prediction": "normal",
+        "rf_confidence": 0.9999,
+        "ae_mse": 0.001489,
+        "threshold": 0.059652
       }
     ]
   },
   "hybrid_test_metrics": {
-    "binary_accuracy": 0.8937189496096523,
-    "binary_precision": 0.9271506916591634,
-    "binary_recall": 0.8826463025013637,
-    "binary_f1_score": 0.9043512974051896,
-    "false_positive_rate": 0.0916,
-    "tn": 8821,
-    "fp": 890,
-    "fn": 1506,
-    "tp": 11327,
-    "zero_day_flags_total": 3414,
-    "zero_day_true_attacks": 2802,
-    "confidence_threshold": 0.65,
-    "normal_false_u2r": 3,
-    "normal_false_r2l": 2
-  },
-  "leave_one_family_out": [
-    {
-      "held_out_family": "probe",
-      "test_samples": 2421,
-      "ae_threshold_val": 0.029266,
-      "ae_mean_mse_unseen": 0.123574,
-      "classifier_missed_as_normal": 1612,
-      "classifier_detection_rate": 0.3342,
-      "autoencoder_detected": 2166,
-      "autoencoder_detection_rate": 0.8947,
-      "hybrid_detected": 2166,
-      "hybrid_flagged_zero_day": 1394,
-      "hybrid_detection_rate": 0.8947
-    },
-    {
-      "held_out_family": "u2r",
-      "test_samples": 200,
-      "ae_threshold_val": 0.017125,
-      "ae_mean_mse_unseen": 0.712422,
-      "classifier_missed_as_normal": 194,
-      "classifier_detection_rate": 0.03,
-      "autoencoder_detected": 156,
-      "autoencoder_detection_rate": 0.78,
-      "hybrid_detected": 160,
-      "hybrid_flagged_zero_day": 156,
-      "hybrid_detection_rate": 0.8
-    }
-  ]
+    "binary_accuracy": 0.9930167482479962,
+    "binary_precision": 0.9912431624286578,
+    "binary_recall": 0.9987088598515189,
+    "binary_f1_score": 0.9949620066220433,
+    "false_positive_rate": 0.0197,
+    "tn": 36762,
+    "fp": 738,
+    "fn": 108,
+    "tp": 83539,
+    "zero_day_flags_total": 359,
+    "zero_day_true_attacks": 1,
+    "confidence_threshold": 0.65
+  }
 }

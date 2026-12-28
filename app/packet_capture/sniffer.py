@@ -9,6 +9,7 @@ Architecture (Producer -> Bounded Queue -> Flow Aggregator -> Micro-Batch ML Wor
    vectorized batched ML inference (`pipeline.predict_batch`) + single DB batch commit.
 """
 
+import os
 import queue
 import threading
 import time
@@ -228,4 +229,4 @@ class LivePacketSniffer:
         }
 
 
-live_sniffer = LivePacketSniffer()
+live_sniffer = LivePacketSniffer(interface=os.getenv("CAPTURE_INTERFACE") or None)

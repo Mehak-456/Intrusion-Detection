@@ -363,3 +363,7 @@ Screenshots of the live dashboard can be saved under `docs/screenshots/` and emb
 ## 📄 License
 
 Distributed under the MIT License. See `LICENSE` for details.
+
+## Live detection
+
+See [LIVE_GUIDE.md](LIVE_GUIDE.md) for adapter selection, false-alarm measurement, calibration and testing.

@@ -56,3 +56,9 @@ Thumbs.db
 # Environment Variables
 .env
 .env.local
+
+# Local traffic recordings and model backups
+captures/
+*.pcap
+*.pcapng
+models_backup/

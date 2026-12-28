@@ -21,6 +21,7 @@ Usage:
 """
 
 import argparse
+import shutil
 import json
 import os
 import sys
@@ -36,6 +37,7 @@ sys.path.insert(0, BASE_DIR)
 if not os.getenv("SECRET_KEY"):
     os.environ["SECRET_KEY"] = "training-ephemeral-key-not-used-for-auth"
 
+from datasets.download_dataset import download_or_generate_dataset
 from app.preprocessing.preprocessor import (
     load_nsl_kdd_dataframe,
     preprocessor,
@@ -143,7 +145,31 @@ def generate_modern_normal_flows(n_flows: int = 8000, seed: int = 42) -> List[Di
     return flows
 
 
+BACKUP_DIR = os.path.join(BASE_DIR, "models_backup")
+BACKUP_FILES = ("models/autoencoder.keras", "models/autoencoder_threshold.pkl", "reports/metrics_summary.json")
+
+
+def backup_models() -> None:
+    """Keeps the first copy of the shipped model, so later runs never overwrite it."""
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    for rel in BACKUP_FILES:
+        src, dst = os.path.join(BASE_DIR, rel), os.path.join(BACKUP_DIR, os.path.basename(rel))
+        if os.path.exists(src) and not os.path.exists(dst):
+            shutil.copy2(src, dst)
+
+
+def restore_models() -> None:
+    for rel in BACKUP_FILES:
+        src = os.path.join(BACKUP_DIR, os.path.basename(rel))
+        if not os.path.exists(src):
+            raise SystemExit(f"No backup found: {src}")
+        shutil.copy2(src, os.path.join(BASE_DIR, rel))
+    print("[Calibrate] Restored the previous autoencoder and report.")
+
+
 def calibrate(pcap_path: str = None) -> None:
+    backup_models()
+    download_or_generate_dataset()  # fetches NSL-KDD on a fresh clone
     if not preprocessor.load_artifacts():
         raise RuntimeError("Run training/train_models.py first to create preprocessor artifacts.")
     if not pipeline.rf_model.load_model(prefer_best=True):
@@ -342,5 +368,9 @@ def calibrate(pcap_path: str = None) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Calibrate RNIDS Autoencoder on modern normal traffic + large downloads")
     parser.add_argument("--pcap", help="Optional real normal-browsing PCAP to include via shared FlowAggregator")
+    parser.add_argument("--restore", action="store_true", help="Put back the model saved before the first calibration")
     args = parser.parse_args()
+    if args.restore:
+        restore_models()
+        sys.exit(0)
     calibrate(pcap_path=args.pcap)

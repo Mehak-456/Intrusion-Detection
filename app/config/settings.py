@@ -63,19 +63,10 @@ class Settings(BaseModel):
     
     # Base Directories
     BASE_DIR: str = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    MODEL_DIR: str = os.path.join(BASE_DIR, "models")
+    MODEL_DIR: str = os.getenv("MODEL_DIR", "").strip() or os.path.join(BASE_DIR, "models")
     LOG_DIR: str = os.path.join(BASE_DIR, "logs")
     REPORT_DIR: str = os.path.join(BASE_DIR, "reports")
-    
-    # Model Artifact Paths
-    RF_MODEL_PATH: str = os.path.join(MODEL_DIR, "random_forest.pkl")
-    XGB_MODEL_PATH: str = os.path.join(MODEL_DIR, "xgboost.pkl")
-    BEST_MODEL_PATH: str = os.path.join(MODEL_DIR, "best_classifier.pkl")
-    AUTOENCODER_MODEL_PATH: str = os.path.join(MODEL_DIR, "autoencoder.keras")
-    SCALER_PATH: str = os.path.join(MODEL_DIR, "scaler.pkl")
-    ENCODER_PATH: str = os.path.join(MODEL_DIR, "label_encoder.pkl")
-    FEATURE_NAMES_PATH: str = os.path.join(MODEL_DIR, "feature_names.pkl")
-    AUTOENCODER_THRESHOLD_PATH: str = os.path.join(MODEL_DIR, "autoencoder_threshold.pkl")
+    METRICS_REPORT: str = os.getenv("METRICS_REPORT", "").strip()
     
     # Database (SQLite locally; set DATABASE_URL to PostgreSQL in production)
     DATABASE_URL: str = _normalize_database_url(
@@ -83,6 +74,7 @@ class Settings(BaseModel):
     )
     
     # Packet Capture & Simulation Settings
+    CAPTURE_INTERFACE: str = os.getenv("CAPTURE_INTERFACE", "").strip()
     DEFAULT_INTERFACE: str = os.getenv("DEFAULT_INTERFACE", "eth0")
     SIMULATION_MODE: bool = os.getenv("SIMULATION_MODE", "true").lower() in ("true", "1", "yes")
     SIMULATION_INTERVAL_SEC: float = float(os.getenv("SIMULATION_INTERVAL_SEC", "1.5"))
@@ -91,6 +83,58 @@ class Settings(BaseModel):
     ZERO_DAY_RECONSTRUCTION_THRESHOLD: float = 0.05
     HIGH_RISK_THRESHOLD: int = 70
     MEDIUM_RISK_THRESHOLD: int = 30
+
+    def model_post_init(self, __context) -> None:
+        if not os.path.isabs(self.MODEL_DIR):
+            self.MODEL_DIR = os.path.join(self.BASE_DIR, self.MODEL_DIR)
+
+    @property
+    def RF_MODEL_PATH(self) -> str:
+        return os.path.join(self.MODEL_DIR, "random_forest.pkl")
+
+    @property
+    def XGB_MODEL_PATH(self) -> str:
+        return os.path.join(self.MODEL_DIR, "xgboost.pkl")
+
+    @property
+    def BEST_MODEL_PATH(self) -> str:
+        return os.path.join(self.MODEL_DIR, "best_classifier.pkl")
+
+    @property
+    def AUTOENCODER_MODEL_PATH(self) -> str:
+        return os.path.join(self.MODEL_DIR, "autoencoder.keras")
+
+    @property
+    def SCALER_PATH(self) -> str:
+        return os.path.join(self.MODEL_DIR, "scaler.pkl")
+
+    @property
+    def ENCODER_PATH(self) -> str:
+        return os.path.join(self.MODEL_DIR, "label_encoder.pkl")
+
+    @property
+    def FEATURE_NAMES_PATH(self) -> str:
+        return os.path.join(self.MODEL_DIR, "feature_names.pkl")
+
+    @property
+    def AUTOENCODER_THRESHOLD_PATH(self) -> str:
+        return os.path.join(self.MODEL_DIR, "autoencoder_threshold.pkl")
+
+    @property
+    def resolved_metrics_report_path(self) -> str:
+        """Selects evaluation report matching active MODEL_DIR unless METRICS_REPORT is explicitly set."""
+        if self.METRICS_REPORT:
+            return (
+                self.METRICS_REPORT
+                if os.path.isabs(self.METRICS_REPORT)
+                else os.path.join(self.BASE_DIR, self.METRICS_REPORT)
+            )
+        dir_name = os.path.basename(os.path.normpath(self.MODEL_DIR)).lower()
+        if "cicids2017" in dir_name:
+            cand = os.path.join(self.REPORT_DIR, "metrics_cicids2017.json")
+            if os.path.exists(cand):
+                return cand
+        return os.path.join(self.REPORT_DIR, "metrics_summary.json")
 
 
 settings = Settings()

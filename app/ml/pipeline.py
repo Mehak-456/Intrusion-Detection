@@ -29,10 +29,13 @@ def hybrid_decide(
     enabled by default for live traffic because they misclassify normal HTTPS/HTTP as U2R/R2L.
     """
     if class_probabilities and class_thresholds:
-        for rare_cls in ("u2r", "r2l"):
-            thresh = class_thresholds.get(rare_cls)
-            if thresh is not None and class_probabilities.get(rare_cls, 0.0) >= float(thresh):
-                return rare_cls.upper(), True, f"Signature Attack ({rare_cls.upper()})"
+        for rare_cls, thresh in class_thresholds.items():
+            if thresh is None:
+                continue
+            cls_key = str(rare_cls).lower()
+            prob = class_probabilities.get(cls_key, class_probabilities.get(rare_cls, 0.0))
+            if prob >= float(thresh):
+                return cls_key.upper(), True, f"Signature Attack ({cls_key.upper()})"
 
     label_lower = rf_label.lower()
 

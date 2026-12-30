@@ -78,15 +78,25 @@ def get_dashboard_statistics(
 def get_model_performance_metrics(
     current_user: User = Depends(get_current_user)
 ) -> Dict[str, Any]:
-    """Returns evaluated model training report & feature importances from disk."""
-    report_file = os.path.join(settings.REPORT_DIR, "metrics_summary.json")
+    """Returns evaluated model training report for the active MODEL_DIR, plus optional CTU-IDSEVAL-6 report."""
+    report_file = settings.resolved_metrics_report_path
     if os.path.exists(report_file):
         with open(report_file, "r") as f:
-            return json.load(f)
+            data = json.load(f)
+        data["active_model_dir"] = os.path.basename(os.path.normpath(settings.MODEL_DIR))
+        data["active_report_file"] = os.path.basename(report_file)
+        ctu_file = os.path.join(settings.REPORT_DIR, "ctu_idseval6_eval.json")
+        if os.path.exists(ctu_file) and "ctu_idseval6_eval" not in data:
+            with open(ctu_file, "r") as cf:
+                data["ctu_idseval6_eval"] = json.load(cf)
+        return data
 
     raise HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
-        detail="Model evaluation report not found. Run training/train_models.py to generate verified metrics."
+        detail=(
+            f"Model evaluation report not found at {os.path.basename(report_file)}. "
+            "Run training/train_models.py or import reports from Kaggle."
+        )
     )
 
 

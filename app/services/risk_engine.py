@@ -25,7 +25,14 @@ VULNERABLE_PORTS = {
 
 RECOMMENDATIONS = {
     "dos": "Block source IP address at firewall; enable SYN cookies; rate-limit incoming TCP connections.",
+    "ddos": "Enable upstream DDoS mitigation / rate-limiting; enable SYN cookies; aggregate and filter offending traffic.",
     "probe": "Restrict port scanning activity; update firewall rules; inspect source IP for reconnaissance behavior.",
+    "portscan": "Restrict port scanning activity; update firewall rules; inspect source IP for reconnaissance behavior.",
+    "bruteforce": "Enforce strong MFA and account lockout; rate-limit SSH/FTP/auth endpoints; block offending source IP.",
+    "webattack": "Inspect HTTP logs for SQLi/XSS/brute-force payloads; enforce WAF rules and input validation.",
+    "botnet": "Isolate infected host immediately; block suspected C&C destination IPs/domains; run endpoint malware scan.",
+    "infiltration": "HIGH PRIORITY: Isolate targeted host immediately; investigate lateral movement and unauthorized remote access.",
+    "heartbleed": "HIGH PRIORITY: Patch OpenSSL immediately, rotate TLS keys/certificates, and inspect memory-leak attempts.",
     "r2l": "Enforce strong multi-factor authentication; block IP; inspect system auth logs for brute-force attempts.",
     "u2r": "HIGH PRIORITY: Isolate targeted host immediately; check root privilege escalation logs and unauthorized shell creation.",
     "zero-day anomaly": "ANOMALY DETECTED: Unknown traffic pattern flagged by Autoencoder. Quarantine flow and inspect packet payload.",
@@ -51,14 +58,26 @@ def calculate_risk_score(
 
     if is_normal:
         base_score, conf_cap, ae_cap, port_scale, payload_bonus = 5.0, 0.0, 0.0, 0.0, 0.0
-    elif "probe" in cls_lower:
+    elif "portscan" in cls_lower or "probe" in cls_lower:
         base_score, conf_cap, ae_cap, port_scale, payload_bonus = 32.0, 8.0, 10.0, 0.8, 2.0
+    elif "ddos" in cls_lower:
+        base_score, conf_cap, ae_cap, port_scale, payload_bonus = 56.0, 10.0, 12.0, 0.8, 3.0
     elif "dos" in cls_lower:
         base_score, conf_cap, ae_cap, port_scale, payload_bonus = 50.0, 10.0, 12.0, 0.8, 3.0
+    elif "bruteforce" in cls_lower:
+        base_score, conf_cap, ae_cap, port_scale, payload_bonus = 58.0, 10.0, 10.0, 1.0, 2.0
+    elif "webattack" in cls_lower:
+        base_score, conf_cap, ae_cap, port_scale, payload_bonus = 60.0, 10.0, 10.0, 0.8, 3.0
     elif "zero-day" in cls_lower:
         base_score, conf_cap, ae_cap, port_scale, payload_bonus = 58.0, 6.0, 14.0, 0.8, 4.0
     elif "r2l" in cls_lower:
         base_score, conf_cap, ae_cap, port_scale, payload_bonus = 62.0, 10.0, 10.0, 1.0, 3.0
+    elif "botnet" in cls_lower:
+        base_score, conf_cap, ae_cap, port_scale, payload_bonus = 68.0, 10.0, 10.0, 0.6, 3.0
+    elif "heartbleed" in cls_lower:
+        base_score, conf_cap, ae_cap, port_scale, payload_bonus = 74.0, 10.0, 8.0, 0.5, 2.0
+    elif "infiltration" in cls_lower:
+        base_score, conf_cap, ae_cap, port_scale, payload_bonus = 75.0, 10.0, 10.0, 0.5, 3.0
     elif "u2r" in cls_lower:
         base_score, conf_cap, ae_cap, port_scale, payload_bonus = 72.0, 10.0, 10.0, 0.5, 2.0
     else:
